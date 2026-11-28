@@ -134,7 +134,7 @@ class Lifecycle {
   /// The timer still runs: it expires what is past [maxAge], and its listing corrects
   /// the ledger for anything that changed behind the cellar's back. Use
   /// `Cellar.settle` to wait for the passes writes started. Has no effect without
-  /// [maxBytes] (or a `ByteBudget` the partition belongs to, with its own flag).
+  /// [maxBytes].
   final bool enforceOnWrite;
 
   /// True if any rule is configured. Used internally to skip the runner

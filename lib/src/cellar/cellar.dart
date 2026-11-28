@@ -13,7 +13,6 @@ import 'package:cellar/src/cellar/cellar_encryption.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/cellar/lifecycle.dart';
-import 'package:cellar/src/cellar/byte_budget.dart';
 import 'package:cellar/src/cellar/eviction_policy.dart'
     show accessCountMetadataKey, accessedAtMetadataKey;
 import 'package:cellar/src/cellar/lifecycle_runner.dart';
@@ -106,17 +105,13 @@ class Cellar {
     CellarEncryption? encryption,
     this.onEvictionError,
     StorageRoots? roots,
-    Map<String, ByteBudget>? budgets,
   }) : _partitions = _resolvePartitions(partitions, defaultPartition),
        _defaultPartition = defaultPartition,
        _encryption = encryption,
        _origin = _Origin.platform,
        _providedBackends = null,
        _roots = roots,
-       _atPath = null,
-       _budgets = Map.unmodifiable(budgets ?? const {}) {
-    _validateBudgets();
-  }
+       _atPath = null;
 
   /// Open at a dev-supplied native filesystem path.
   ///
@@ -137,17 +132,13 @@ class Cellar {
     this.keyPrefix,
     CellarEncryption? encryption,
     this.onEvictionError,
-    Map<String, ByteBudget>? budgets,
   }) : _partitions = _resolvePartitions(partitions, defaultPartition),
        _defaultPartition = defaultPartition,
        _encryption = encryption,
        _origin = _Origin.atPath,
        _providedBackends = null,
        _roots = null,
-       _atPath = path,
-       _budgets = Map.unmodifiable(budgets ?? const {}) {
-    _validateBudgets();
-  }
+       _atPath = path;
 
   /// Open over a map of pre-built backends.
   ///
@@ -164,7 +155,6 @@ class Cellar {
     CellarEncryption? encryption,
     Map<String, Lifecycle>? lifecycles,
     this.onEvictionError,
-    Map<String, ByteBudget>? budgets,
   }) : name = null,
        _partitions = _partitionConfigsFor(backends, lifecycles),
        _defaultPartition = defaultPartition,
@@ -172,10 +162,7 @@ class Cellar {
        _origin = _Origin.withBackends,
        _providedBackends = _validateBackends(backends, defaultPartition),
        _roots = null,
-       _atPath = null,
-       _budgets = Map.unmodifiable(budgets ?? const {}) {
-    _validateBudgets();
-  }
+       _atPath = null;
   // ══════════════════════════════════════════════════════════════════════
   // CONSTRUCTION (sync)
   // ══════════════════════════════════════════════════════════════════════
@@ -197,9 +184,6 @@ class Cellar {
 
   /// Encryption config, or null for plaintext.
   final CellarEncryption? _encryption;
-
-  /// Byte budgets shared across partitions, by name. See [ByteBudget].
-  final Map<String, ByteBudget> _budgets;
 
   /// Observer for lifecycle-eviction failures. Null = silent (failed
   /// victims still retry on the next tick). See [EvictionErrorCallback].
@@ -273,7 +257,6 @@ class Cellar {
   Future<void> _openOnce() async {
     final rawBackends = <String, StorageBackend>{};
     final scopes = <String, StorageScope>{};
-    final ledgers = <String, UsageLedger>{};
     final runner = LifecycleRunner(onEvictionError: onEvictionError);
 
     for (final entry in _partitions.entries) {
@@ -302,7 +285,7 @@ class Cellar {
       // holds. One already in the stack (the application placed it where it sees every
       // change) is the one used; otherwise the cellar puts its own on top.
       UsageLedger? ledger;
-      if (_wantsLedger(partitionName, cfg.lifecycle)) {
+      if (_wantsLedger(cfg.lifecycle)) {
         ledger = usageLedgerOf(backend);
         if (ledger == null) {
           final wrapped = LedgerBackend(
@@ -313,7 +296,6 @@ class Cellar {
           backend = wrapped;
           ledger = wrapped.ledger;
         }
-        ledgers[partitionName] = ledger;
       }
       scopes[partitionName] = StorageScope(backend, keyPrefix: keyPrefix);
 
@@ -325,22 +307,6 @@ class Cellar {
           ledger: ledger,
         );
       }
-    }
-
-    // A budget's members join the runner even with no rules of their own, so the
-    // budget can list and evict them.
-    for (final entry in _budgets.entries) {
-      for (final member in entry.value.partitions) {
-        if (_partitions[member]!.lifecycle == null) {
-          runner.register(
-            member,
-            scopes[member]!,
-            const Lifecycle(),
-            ledger: ledgers[member],
-          );
-        }
-      }
-      runner.registerBudget(entry.key, entry.value);
     }
 
     // Scratch partitions wipe before we hand out the cellar.
@@ -634,41 +600,24 @@ class Cellar {
   Future<int> fileSize(String key, {String? partition}) =>
       _scopeFor(partition).fileSize(key);
 
-  /// Evict at least [bytes] now, in the order of [budget]'s policy across its
-  /// partitions, and return how many bytes that freed.
+  /// Evict at least [bytes] from [partition] (the default one when omitted) now, in
+  /// that partition's own `evictionPolicy`, and return how many bytes that freed.
   ///
   /// For a write that failed because the device or the browser ran out of room:
-  /// free what the write needs, then try it again. It does not wait for the
-  /// timer, and it frees [bytes] whether or not the budget itself is full, since
-  /// the shortage may be one the budget cannot see. An object a partition's
-  /// `canEvict` or `evictionGuard` keeps is not touched, so the result can be less
-  /// than [bytes]; it is 0 when nothing could be evicted.
+  /// free what the write needs, then try it again. It does not wait for the timer,
+  /// and it frees [bytes] whether or not the partition is over its own cap, since
+  /// the shortage may be one that cap cannot see. It goes through the partition's
+  /// `canEvict`, `evictionGuard` and `onEvicted` (told `EvictionReason.freeBytes`),
+  /// so an object they keep is not touched and the result can be less than [bytes];
+  /// it is 0 when nothing could be evicted. It frees from one partition, never
+  /// across several: partitions have different policies, and there is no order
+  /// across them. A caller that wants space from another partition asks it too.
   ///
-  /// [budget] names the budget; it may be omitted when there is exactly one.
-  /// Throws [StateError] when the cellar has no budget, and [ArgumentError] when
-  /// [budget] is unknown or omitted among several.
-  Future<int> freeBytes(int bytes, {String? budget}) async {
+  /// A partition with no lifecycle is permanent data and is never evicted: asking
+  /// throws [StateError]. A name that is not a partition throws [ArgumentError].
+  Future<int> freeBytes(int bytes, {String? partition}) async {
     _assertOpen();
-    if (_budgets.isEmpty) {
-      throw StateError(
-        'freeBytes needs a ByteBudget, and this Cellar has none',
-      );
-    }
-    final name = budget ?? (_budgets.length == 1 ? _budgets.keys.single : null);
-    if (name == null) {
-      throw ArgumentError.value(
-        budget,
-        'budget',
-        'name one of: ${_budgets.keys.join(", ")}',
-      );
-    }
-    if (!_budgets.containsKey(name)) {
-      throw ArgumentError.value(
-        budget,
-        'budget',
-        'unknown budget; configured: ${_budgets.keys.join(", ")}',
-      );
-    }
+    final name = _evictablePartition(partition, 'free bytes from');
     return _lifecycleRunner!.freeBytes(name, bytes);
   }
 
@@ -689,18 +638,17 @@ class Cellar {
   }
 
   /// Run the lifecycle rules now, instead of waiting for the timer: expire what is
-  /// past `maxAge`, and evict down to each partition's `maxBytes` and each budget's
-  /// cap. It is the timer's own pass (the same order, `canEvict`, `evictionGuard` and
+  /// past `maxAge`, and evict down to each partition's `maxBytes`. It is the timer's
+  /// own pass (the same order, `canEvict`, `evictionGuard` and
   /// `onEvicted`), so an object the application keeps stays.
   ///
   /// For a screen that has just written a lot, a "clear the cache" action, a low
   /// storage warning, a test. It first waits for the passes that writes started, so
   /// the two never run over each other.
   ///
-  /// With [partition], only that partition's own rules run: budgets it belongs to are
-  /// left alone, since a budget is a rule about several partitions. A partition with
-  /// no rules has nothing to run. Throws [ArgumentError] for a name that is not a
-  /// partition. No-op when nothing has rules, or before [open].
+  /// With [partition], only that partition's rules run. A partition with no rules
+  /// has nothing to run. Throws [ArgumentError] for a name that is not a partition.
+  /// No-op when nothing has rules, or before [open].
   Future<void> runLifecycleNow({String? partition}) async {
     if (partition != null && !_partitions.containsKey(partition)) {
       throw ArgumentError.value(
@@ -731,6 +679,14 @@ class Cellar {
     if (maxBytes < 0) {
       throw ArgumentError.value(maxBytes, 'maxBytes', 'must not be negative');
     }
+    final name = _evictablePartition(partition, 'shrink');
+    return _lifecycleRunner!.shrinkTo(name, maxBytes);
+  }
+
+  /// The name of [partition] (the default one when null), which must be a partition
+  /// with a lifecycle: one that is evicted from. [action] says what was asked, for
+  /// the error.
+  String _evictablePartition(String? partition, String action) {
     final name = partition ?? _defaultPartition;
     final config = _partitions[name];
     if (config == null) {
@@ -740,14 +696,13 @@ class Cellar {
         'unknown partition; configured: ${_partitions.keys.join(", ")}',
       );
     }
-    final inBudget = _budgets.values.any((b) => b.partitions.contains(name));
-    if (config.lifecycle == null && !inBudget) {
+    if (config.lifecycle == null) {
       throw StateError(
         'partition "$name" has no lifecycle, so it is permanent and never '
-        'evicted; give it one (even with no cap) to be able to shrink it',
+        'evicted; give it one (even with no cap) to be able to $action it',
       );
     }
-    return _lifecycleRunner!.shrinkTo(name, maxBytes);
+    return name;
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -807,60 +762,12 @@ class Cellar {
     return scope;
   }
 
-  /// Whether [partition] needs a usage ledger: it enforces a cap of its own on write,
-  /// or is a member of a budget that does.
-  bool _wantsLedger(String partition, Lifecycle? lifecycle) {
-    if (lifecycle != null &&
-        lifecycle.enforceOnWrite &&
-        lifecycle.maxBytes != null) {
-      return true;
-    }
-    return _budgets.values.any(
-      (budget) =>
-          budget.enforceOnWrite && budget.partitions.contains(partition),
-    );
-  }
-
-  /// Reject a budget that cannot work, at construction: no members, an unknown
-  /// member, a member shared with another budget, or a cap that is not positive.
-  void _validateBudgets() {
-    final owner = <String, String>{};
-    for (final entry in _budgets.entries) {
-      final budget = entry.value;
-      if (budget.maxBytes <= 0) {
-        throw ArgumentError.value(
-          budget.maxBytes,
-          'budgets[${entry.key}].maxBytes',
-          'must be positive',
-        );
-      }
-      if (budget.partitions.isEmpty) {
-        throw ArgumentError.value(
-          entry.key,
-          'budgets',
-          'a budget needs at least one partition',
-        );
-      }
-      for (final member in budget.partitions) {
-        if (!_partitions.containsKey(member)) {
-          throw ArgumentError.value(
-            member,
-            'budgets[${entry.key}].partitions',
-            'unknown partition; configured: ${_partitions.keys.join(", ")}',
-          );
-        }
-        final other = owner[member];
-        if (other != null) {
-          throw ArgumentError.value(
-            member,
-            'budgets[${entry.key}].partitions',
-            'is already in the budget "$other"; a partition is in at most one',
-          );
-        }
-        owner[member] = entry.key;
-      }
-    }
-  }
+  /// Whether a partition with this [lifecycle] needs a usage ledger: it enforces a
+  /// cap of its own on write.
+  bool _wantsLedger(Lifecycle? lifecycle) =>
+      lifecycle != null &&
+      lifecycle.enforceOnWrite &&
+      lifecycle.maxBytes != null;
 
   StorageBackend _requirePartition(String partition) {
     _assertOpen();

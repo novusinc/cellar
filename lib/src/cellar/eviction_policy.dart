@@ -98,9 +98,6 @@ enum EvictionReason {
   /// The partition was over its `maxBytes`.
   partitionCap,
 
-  /// The partitions of a `ByteBudget` were together over its `maxBytes`.
-  budget,
-
   /// `Cellar.freeBytes` freed space on request.
   freeBytes,
 

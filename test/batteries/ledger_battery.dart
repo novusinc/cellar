@@ -688,88 +688,21 @@ void runLedgerBattery() {
       );
     });
 
-    group('with a budget', () {
-      late InMemoryBackend a;
-      late InMemoryBackend b;
-      late _Counting aCounting;
-      late _Counting bCounting;
+    test('freeBytes frees what was asked from the ledger, with no listing, '
+        'even when the partition is under its cap', () async {
+      final counting = _Counting(backing);
+      final cellar = await open(stack: counting, maxBytes: 1000);
+      await cellar.settle();
+      await put(cellar, ['k1', 'k2', 'k3']);
+      await cellar.settle();
+      final listed = counting.lists;
 
-      setUp(() {
-        a = InMemoryBackend();
-        b = InMemoryBackend();
-        aCounting = _Counting(a);
-        bCounting = _Counting(b);
-      });
+      final freed = await cellar.freeBytes(15);
 
-      Future<Cellar> openBudget({bool enforce = true}) async {
-        final cellar = Cellar.withBackends(
-          {'a': aCounting, 'b': bCounting},
-          defaultPartition: 'a',
-          budgets: {
-            'cache': ByteBudget(
-              maxBytes: 40,
-              partitions: const {'a', 'b'},
-              enforceOnWrite: enforce,
-            ),
-          },
-        );
-        await cellar.open();
-        return cellar;
-      }
-
-      test('a write that takes the members over the cap evicts across them, '
-          'oldest first', () async {
-        final cellar = await openBudget();
-
-        for (final key in ['a1', 'a2', 'a3']) {
-          await cellar.write(key, Uint8List(10), partition: 'a');
-        }
-        for (final key in ['b1', 'b2']) {
-          await cellar.write(key, Uint8List(10), partition: 'b');
-        }
-        await cellar.settle();
-
-        expect(await keysOf(a), {'a2', 'a3'});
-        expect(await keysOf(b), {'b1', 'b2'});
-        await cellar.close();
-      });
-
-      test('without the switch the budget waits for the timer', () async {
-        final cellar = await openBudget(enforce: false);
-
-        for (final key in ['a1', 'a2', 'a3']) {
-          await cellar.write(key, Uint8List(10), partition: 'a');
-        }
-        await cellar.write('b1', Uint8List(10), partition: 'b');
-        await cellar.write('b2', Uint8List(10), partition: 'b');
-        await cellar.settle();
-
-        expect(await keysOf(a), hasLength(3));
-        expect(await keysOf(b), hasLength(2));
-        await cellar.close();
-      });
-
-      test(
-        'freeBytes frees what was asked from the ledgers, with no listing',
-        () async {
-          final cellar = await openBudget();
-          await cellar.settle();
-          for (final key in ['a1', 'a2']) {
-            await cellar.write(key, Uint8List(10), partition: 'a');
-          }
-          await cellar.write('b1', Uint8List(10), partition: 'b');
-          await cellar.settle();
-          final listed = aCounting.lists + bCounting.lists;
-
-          final freed = await cellar.freeBytes(15);
-
-          expect(freed, 20, reason: 'whole objects: two of ten bytes');
-          expect(aCounting.lists + bCounting.lists, listed);
-          expect(await keysOf(a), isEmpty, reason: 'the two oldest, a1 and a2');
-          expect(await keysOf(b), {'b1'}, reason: 'the newest stays');
-          await cellar.close();
-        },
-      );
+      expect(freed, 20, reason: 'whole objects: two of ten bytes');
+      expect(counting.lists, listed);
+      expect(await keysOf(backing), {'k3'}, reason: 'the newest stays');
+      await cellar.close();
     });
   });
 }
