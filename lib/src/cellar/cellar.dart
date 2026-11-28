@@ -8,7 +8,7 @@ import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
 import 'package:cellar/src/decorators/ledger/ledger_backend.dart';
-import 'package:cellar/src/decorators/ledger/usage_ledger.dart';
+import 'package:cellar/src/metadata/usage_source.dart';
 import 'package:cellar/src/cellar/cellar_encryption.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
@@ -284,18 +284,15 @@ class Cellar {
       // A partition that keeps its cap as it is written to needs the tally of what it
       // holds. One already in the stack (the application placed it where it sees every
       // change) is the one used; otherwise the cellar puts its own on top.
-      UsageLedger? ledger;
-      if (_wantsLedger(cfg.lifecycle)) {
-        ledger = usageLedgerOf(backend);
-        if (ledger == null) {
-          final wrapped = LedgerBackend(
-            backend,
-            onError: (key, error) =>
-                onEvictionError?.call(partitionName, key, error),
-          );
-          backend = wrapped;
-          ledger = wrapped.ledger;
-        }
+      var usage = usageSourceOf(backend);
+      if (usage == null && _wantsLedger(cfg.lifecycle)) {
+        final wrapped = LedgerBackend(
+          backend,
+          onError: (key, error) =>
+              onEvictionError?.call(partitionName, key, error),
+        );
+        backend = wrapped;
+        usage = wrapped;
       }
       scopes[partitionName] = StorageScope(backend, keyPrefix: keyPrefix);
 
@@ -304,7 +301,7 @@ class Cellar {
           partitionName,
           scopes[partitionName]!,
           cfg.lifecycle!,
-          ledger: ledger,
+          usage: usage,
         );
       }
     }

@@ -65,6 +65,13 @@ export 'src/backends/file_system/file_system_backend.dart'
 export 'src/backends/indexed_db/indexed_db_backend.dart' show IndexedDbBackend;
 export 'src/backends/in_memory/in_memory_backend.dart' show InMemoryBackend;
 
+// What a backend offers when it knows what it holds without listing it, and the
+// database interface a store of that kind implements.
+export 'src/metadata/file_metadata_store.dart' show FileMetadataStore;
+export 'src/metadata/rebuild_report.dart' show RebuildReport;
+export 'src/metadata/usage_source.dart'
+    show UsageGrowthListener, UsageSource, usageSourceOf;
+
 // Bytes-only storage, the data half of a store whose metadata lives in a database.
 export 'src/data/data_entry.dart' show DataEntry;
 export 'src/data/data_store.dart' show DataStore;

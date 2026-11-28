@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:cellar/src/cellar/eviction_policy.dart' show EvictionPolicy;
 import 'package:cellar/src/core/importable_backend.dart';
 import 'package:cellar/src/core/movable_backend.dart';
 import 'package:cellar/src/core/object_info.dart';
@@ -7,6 +8,8 @@ import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/decorators/forwarding/forwarding_backend.dart';
 import 'package:cellar/src/decorators/ledger/usage_ledger.dart';
+import 'package:cellar/src/metadata/eviction_order.dart';
+import 'package:cellar/src/metadata/usage_source.dart';
 
 /// A decorator that keeps a [UsageLedger] of the backend it wraps: after every
 /// write, copy, move, import, delete and metadata change it records what the backend
@@ -28,9 +31,13 @@ import 'package:cellar/src/decorators/ledger/usage_ledger.dart';
 /// listing. A `Cellar` finds the ledger of a partition by looking down its stack, so
 /// the stack you build and the lifecycle's rules refer to one ledger.
 ///
+/// It is the [UsageSource] of what it wraps: the lifecycle asks it how many bytes the
+/// partition holds and which objects go first, and is answered from the ledger, with no
+/// listing, once the ledger has been loaded.
+///
 /// Like every decorator it does not dispose what it wraps.
 class LedgerBackend extends ForwardingBackend
-    implements ImportableBackend, MovableBackend {
+    implements ImportableBackend, MovableBackend, UsageSource {
   /// Keep [ledger] (a new one by default) for [inner]. [onError] hears a change
   /// whose record failed: the change itself succeeded, and the ledger corrects
   /// itself at its next listing.
@@ -42,6 +49,54 @@ class LedgerBackend extends ForwardingBackend
 
   /// Told when reading an object back to record it failed.
   final void Function(String key, Object error)? onError;
+
+  // ── UsageSource ───────────────────────────────────────────────────────────
+
+  @override
+  Future<int?> bytesUnder(String prefix) async =>
+      ledger.isLoaded(prefix) ? ledger.bytesUnder(prefix) : null;
+
+  @override
+  Future<List<ObjectInfo>?> candidates(
+    String prefix, {
+    required EvictionOrder order,
+    int? limit,
+    int skip = 0,
+  }) async {
+    if (!ledger.isLoaded(prefix)) return null;
+    final policy = EvictionPolicy.of(order);
+    final ordered = ledger.entriesUnder(prefix)
+      ..sort((a, b) {
+        final byPolicy = policy.compare(a, b);
+        return byPolicy != 0 ? byPolicy : a.key.compareTo(b.key);
+      });
+    final from = skip < ordered.length ? skip : ordered.length;
+    final to = limit == null || from + limit > ordered.length
+        ? ordered.length
+        : from + limit;
+    return ordered.sublist(from, to);
+  }
+
+  @override
+  void Function() addGrowthListener(
+    String prefix,
+    UsageGrowthListener listener,
+  ) => ledger.addGrowthListener(() {
+    if (ledger.isLoaded(prefix)) listener(ledger.bytesUnder(prefix));
+  });
+
+  /// A listing of [prefix] through this backend is what the ledger takes as the truth,
+  /// so reconciling is listing: it loads a ledger that is not loaded, and corrects one
+  /// for what changed behind it.
+  @override
+  Future<void> reconcile(String prefix) async {
+    await list(prefix);
+  }
+
+  @override
+  Future<void> forget(String key) async {
+    ledger.forget(key);
+  }
 
   /// Records what [key] is now. One `head`: the cost of a write is that, and not
   /// a listing.
