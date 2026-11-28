@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cellar/src/cellar/byte_budget.dart';
 import 'package:cellar/src/cellar/eviction_policy.dart';
 import 'package:cellar/src/cellar/lifecycle.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
@@ -21,10 +20,10 @@ typedef EvictionErrorCallback =
 /// + lifecycle, fires a single periodic timer at the shortest configured
 /// `runInterval`, walks each partition with rules and evicts.
 ///
-/// A partition or budget that enforces its cap on write ([Lifecycle.enforceOnWrite])
-/// is also driven by its `UsageLedger`: a write that takes it over the cap starts a
-/// pass at once, from the ledger, with no listing. One pass runs at a time for each
-/// partition or budget, whether the timer or a write started it.
+/// A partition that enforces its cap on write ([Lifecycle.enforceOnWrite]) is also
+/// driven by its `UsageLedger`: a write that takes it over the cap starts a pass at
+/// once, from the ledger, with no listing. One pass runs at a time for each
+/// partition, whether the timer or a write started it.
 ///
 /// Eviction is best-effort and resilient: a victim that fails to delete
 /// is reported via [onEvictionError] and SKIPPED — one stuck object must
@@ -39,11 +38,6 @@ class LifecycleRunner {
   }) : _now = now;
 
   final Map<String, _PartitionLifecycle> _partitions = {};
-  final Map<String, ByteBudget> _budgets = {};
-
-  /// The budget each member partition belongs to, by name.
-  final Map<String, String> _budgetOfPartition = {};
-  final Map<String, _Serial> _budgetSerials = {};
 
   /// Passes a write started, by what they enforce, and the tasks in flight.
   final Map<String, _PassState> _passes = {};
@@ -65,8 +59,8 @@ class LifecycleRunner {
   /// on each partition that has a non-null [Lifecycle].
   ///
   /// [ledger] is the partition's `UsageLedger`, for a partition that enforces its cap
-  /// on write or is in a budget that does. The runner then loads it (one listing, in
-  /// the background) and watches it grow.
+  /// on write. The runner then loads it (one listing, in the background) and watches
+  /// it grow.
   void register(
     String name,
     StorageScope scope,
@@ -82,17 +76,6 @@ class LifecycleRunner {
     _restartTimer();
   }
 
-  /// Register a budget over partitions already registered (a member with no rules
-  /// of its own is registered with an empty [Lifecycle]). Called by `Cellar`.
-  void registerBudget(String name, ByteBudget budget) {
-    _budgets[name] = budget;
-    _budgetSerials[name] = _Serial();
-    for (final member in budget.partitions) {
-      _budgetOfPartition[member] = name;
-    }
-    _restartTimer();
-  }
-
   /// Stop the timer and clear state. Called by `Cellar.close`. A pass that is
   /// running finishes its current eviction and stops; [stop] also waits for it.
   void dispose() {
@@ -103,9 +86,6 @@ class LifecycleRunner {
       p.unsubscribe?.call();
     }
     _partitions.clear();
-    _budgets.clear();
-    _budgetOfPartition.clear();
-    _budgetSerials.clear();
   }
 
   /// [dispose], then wait until no pass is still running, so the backends can be
@@ -124,9 +104,9 @@ class LifecycleRunner {
     }
   }
 
-  /// Run evaluation immediately: every registered partition and every budget, or,
-  /// with [partition], only that partition's own rules. Waits for the passes writes
-  /// started first, so the two never run over each other.
+  /// Run evaluation immediately: every registered partition, or, with [partition],
+  /// only that one. Waits for the passes writes started first, so the two never run
+  /// over each other.
   Future<void> evaluateNow({String? partition}) async {
     await idle();
     if (partition != null) {
@@ -137,32 +117,32 @@ class LifecycleRunner {
     for (final p in _partitions.values) {
       await p.serial.run(() => _evaluate(p));
     }
-    for (final entry in _budgets.entries) {
-      await _budgetSerials[entry.key]!.run(() => _enforceBudget(entry.value));
-    }
   }
 
-  /// Free at least [bytes] from the budget [name], evicting in its policy order
-  /// across its partitions; returns the bytes freed, which is less than [bytes]
-  /// when what is left is kept (`canEvict`, a guard) or the budget is smaller.
+  /// Free at least [bytes] from the partition [name], evicting in that partition's own
+  /// policy order and through its `canEvict`, `evictionGuard` and `onEvicted`; returns
+  /// the bytes freed, which is less than [bytes] when what is left is kept.
   ///
-  /// This is not "get under the cap": it frees [bytes] whether or not the budget is
+  /// This is not "get under the cap": it frees [bytes] whether or not the partition is
   /// full, for a caller whose write failed because the device or browser ran out of
-  /// room that the budget does not know about.
+  /// room that the partition's cap does not know about. A pass of its own, run after
+  /// any other pass of the partition.
   Future<int> freeBytes(String name, int bytes) async {
-    final budget = _budgets[name];
-    if (budget == null) {
-      throw ArgumentError.value(name, 'budget', 'unknown budget');
+    final p = _partitions[name];
+    if (p == null) {
+      throw StateError('partition "$name" has no lifecycle to free bytes from');
     }
     if (bytes <= 0) return 0;
-    var freed = 0;
-    for (final victim in await _budgetVictims(budget)) {
-      if (freed >= bytes) break;
-      if (await _evictTracked(victim.$1, victim.$2, EvictionReason.freeBytes)) {
-        freed += victim.$2.size;
+    return p.serial.run(() async {
+      var freed = 0;
+      for (final victim in _inPolicyOrder(p, await _objectsOf(p))) {
+        if (_disposed || freed >= bytes) break;
+        if (await _evictTracked(p, victim, EvictionReason.freeBytes)) {
+          freed += victim.size;
+        }
       }
-    }
-    return freed;
+      return freed;
+    });
   }
 
   /// Reduce the partition [name] to at most [maxBytes], evicting in that partition's
@@ -178,20 +158,27 @@ class LifecycleRunner {
       final objects = await _objectsOf(p);
       final total = objects.fold<int>(0, (a, o) => a + o.size);
       if (total <= maxBytes) return 0;
-      final policy = p.lifecycle.evictionPolicy;
-      final ordered = [...objects]
-        ..sort((a, b) {
-          final byPolicy = policy.compare(a, b);
-          return byPolicy != 0 ? byPolicy : a.key.compareTo(b.key);
-        });
       var freed = 0;
-      for (final victim in ordered) {
+      for (final victim in _inPolicyOrder(p, objects)) {
         if (_disposed || total - freed <= maxBytes) break;
         if (await _evictTracked(p, victim, EvictionReason.shrinkTo)) {
           freed += victim.size;
         }
       }
       return freed;
+    });
+  }
+
+  /// [objects] in the order [p]'s policy evicts them: a tie is broken by key, so the
+  /// order is deterministic.
+  List<ObjectInfo> _inPolicyOrder(
+    _PartitionLifecycle p,
+    Iterable<ObjectInfo> objects,
+  ) {
+    final policy = p.lifecycle.evictionPolicy;
+    return [...objects]..sort((a, b) {
+      final byPolicy = policy.compare(a, b);
+      return byPolicy != 0 ? byPolicy : a.key.compareTo(b.key);
     });
   }
 
@@ -215,11 +202,6 @@ class LifecycleRunner {
       final candidate = p.lifecycle.runInterval;
       if (shortest == null || candidate < shortest) shortest = candidate;
     }
-    for (final budget in _budgets.values) {
-      if (shortest == null || budget.runInterval < shortest) {
-        shortest = budget.runInterval;
-      }
-    }
     if (shortest == null) return;
 
     _interval = shortest;
@@ -236,36 +218,6 @@ class LifecycleRunner {
         onEvictionError?.call(p.name, null, e);
       }
     }
-    for (final entry in _budgets.entries.toList()) {
-      try {
-        final serial = _budgetSerials[entry.key];
-        if (serial == null) continue; // closed while the tick ran
-        await serial.run(() => _enforceBudget(entry.value));
-      } catch (e) {
-        onEvictionError?.call(entry.key, null, e);
-      }
-    }
-  }
-
-  /// Every object of the budget's partitions, in the budget's eviction order, each
-  /// with the partition it lives in. Ties break by partition then key.
-  Future<List<(_PartitionLifecycle, ObjectInfo)>> _budgetVictims(
-    ByteBudget budget,
-  ) async {
-    final all = <(_PartitionLifecycle, ObjectInfo)>[];
-    for (final name in budget.partitions) {
-      final p = _partitions[name]!;
-      for (final info in await _objectsOf(p)) {
-        all.add((p, info));
-      }
-    }
-    all.sort((a, b) {
-      final byPolicy = budget.evictionPolicy.compare(a.$2, b.$2);
-      if (byPolicy != 0) return byPolicy;
-      final byPartition = a.$1.name.compareTo(b.$1.name);
-      return byPartition != 0 ? byPartition : a.$2.key.compareTo(b.$2.key);
-    });
-    return all;
   }
 
   /// What [p] holds: from its ledger when it has one that is loaded (no listing), and
@@ -277,37 +229,6 @@ class LifecycleRunner {
       return p.scope.scoped(ledger.entriesUnder(prefix));
     }
     return p.scope.list('');
-  }
-
-  /// The bytes the budget's members hold together, read from their ledgers: exact,
-  /// and no listing. Null when a member has no loaded ledger.
-  int? _budgetTotal(ByteBudget budget) {
-    var total = 0;
-    for (final name in budget.partitions) {
-      final p = _partitions[name];
-      final ledger = p?.ledger;
-      final prefix = p?.scope.prefix('');
-      if (p == null || ledger == null || !ledger.isLoaded(prefix!)) return null;
-      total += ledger.bytesUnder(prefix);
-    }
-    return total;
-  }
-
-  /// Bring the budget's partitions, together, under its cap. Runs after each
-  /// partition's own rules, so those have already trimmed what they could.
-  Future<void> _enforceBudget(ByteBudget budget) async {
-    final victims = await _budgetVictims(budget);
-    var total = victims.fold<int>(0, (a, v) => a + v.$2.size);
-    if (total <= budget.maxBytes) return;
-    for (final victim in victims) {
-      if (_disposed) return;
-      // With every member's ledger the total is read fresh, so what other passes
-      // freed meanwhile is not evicted twice over.
-      if ((_budgetTotal(budget) ?? total) <= budget.maxBytes) break;
-      if (await _evictTracked(victim.$1, victim.$2, EvictionReason.budget)) {
-        total -= victim.$2.size;
-      }
-    }
   }
 
   // ── Eviction on write ───────────────────────────────────────────────────────
@@ -331,9 +252,9 @@ class LifecycleRunner {
     );
   }
 
-  /// The ledger of [p] grew: if that took the partition, or its budget, over the cap,
-  /// a pass is started. Runs inside the write that grew it, so it starts work and
-  /// returns, and it does not throw.
+  /// The ledger of [p] grew: if that took the partition over its cap, a pass is
+  /// started. Runs inside the write that grew it, so it starts work and returns, and
+  /// it does not throw.
   void _onGrowth(_PartitionLifecycle p) {
     if (_disposed) return;
     try {
@@ -344,19 +265,6 @@ class LifecycleRunner {
           p.serial,
           () => _enforceFromLedger(p),
         );
-      }
-      final budgetName = _budgetOfPartition[p.name];
-      final budget = budgetName == null ? null : _budgets[budgetName];
-      if (budget != null && budget.enforceOnWrite) {
-        final total = _budgetTotal(budget);
-        if (total != null && total > budget.maxBytes) {
-          _schedule(
-            'budget:$budgetName',
-            budgetName!,
-            _budgetSerials[budgetName]!,
-            () => _enforceBudget(budget),
-          );
-        }
       }
     } catch (e) {
       onEvictionError?.call(p.name, null, e);
@@ -416,12 +324,10 @@ class LifecycleRunner {
     final ledger = p.ledger;
     if (maxBytes == null || ledger == null || !_overCap(p)) return;
     final prefix = p.scope.prefix('');
-    final policy = p.lifecycle.evictionPolicy;
-    final ordered = p.scope.scoped(ledger.entriesUnder(prefix))
-      ..sort((a, b) {
-        final byPolicy = policy.compare(a, b);
-        return byPolicy != 0 ? byPolicy : a.key.compareTo(b.key);
-      });
+    final ordered = _inPolicyOrder(
+      p,
+      p.scope.scoped(ledger.entriesUnder(prefix)),
+    );
     for (final victim in ordered) {
       if (_disposed || ledger.bytesUnder(prefix) <= maxBytes) break;
       await _evictTracked(p, victim, EvictionReason.partitionCap);
@@ -485,13 +391,7 @@ class LifecycleRunner {
     if (maxBytes != null) {
       var total = sorted.fold<int>(0, (a, b) => a + b.size);
       if (total <= maxBytes) return;
-      final policy = p.lifecycle.evictionPolicy;
-      final ordered = [...sorted]
-        ..sort((a, b) {
-          final byPolicy = policy.compare(a, b);
-          return byPolicy != 0 ? byPolicy : a.key.compareTo(b.key);
-        });
-      for (final victim in ordered) {
+      for (final victim in _inPolicyOrder(p, sorted)) {
         if (total <= maxBytes) break;
         if (await _evict(p, victim, EvictionReason.partitionCap)) {
           total -= victim.size;

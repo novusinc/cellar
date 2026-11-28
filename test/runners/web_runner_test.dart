@@ -11,7 +11,7 @@ import 'package:test/test.dart';
 
 import '../batteries/cellar_battery.dart';
 import '../batteries/access_tracking_battery.dart';
-import '../batteries/budget_battery.dart';
+import '../batteries/free_bytes_battery.dart';
 import '../batteries/chunked_battery.dart';
 import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
@@ -72,7 +72,7 @@ void main() {
   runForwardingBattery();
   runCellarBattery();
   runEvictionBattery();
-  runBudgetBattery();
+  runFreeBytesBattery();
   runLedgerBattery();
   runMetadataKeysBattery();
   runReservedPrefixBattery();

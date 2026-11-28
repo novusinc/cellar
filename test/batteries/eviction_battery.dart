@@ -576,18 +576,13 @@ void runEvictionBattery() {
       });
 
       /// Two partitions, each over a 20-byte cap with three 10-byte objects, written
-      /// oldest first; [budget] adds a cap of 25 over both and removes their own.
-      Future<Cellar> openTwo({bool budget = false}) async {
+      /// oldest first.
+      Future<Cellar> openTwo() async {
         final cap = Lifecycle.cache(maxBytes: 20);
         final cellar = Cellar.withBackends(
           {'a': a, 'b': b},
           defaultPartition: 'a',
-          lifecycles: budget ? const {} : {'a': cap, 'b': cap},
-          budgets: budget
-              ? const {
-                  'both': ByteBudget(maxBytes: 25, partitions: {'a', 'b'}),
-                }
-              : null,
+          lifecycles: {'a': cap, 'b': cap},
         );
         await cellar.open();
         for (final entry in {'a': a, 'b': b}.entries) {
@@ -626,22 +621,6 @@ void runEvictionBattery() {
 
         expect(await count(cellar, 'a'), 2, reason: 'brought under its cap');
         expect(await count(cellar, 'b'), 3, reason: 'not asked');
-        await cellar.close();
-      });
-
-      test('with a partition it does not run a budget the partition belongs '
-          'to', () async {
-        final cellar = await openTwo(budget: true);
-
-        await cellar.runLifecycleNow(partition: 'a');
-        expect(
-          await count(cellar, 'a') + await count(cellar, 'b'),
-          6,
-          reason: 'a budget is a rule about several partitions',
-        );
-
-        await cellar.runLifecycleNow();
-        expect(await count(cellar, 'a') + await count(cellar, 'b'), 2);
         await cellar.close();
       });
 
