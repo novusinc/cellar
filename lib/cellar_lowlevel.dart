@@ -76,6 +76,7 @@ export 'src/metadata/usage_source.dart'
 export 'src/data/data_entry.dart' show DataEntry;
 export 'src/data/data_store.dart' show DataStore;
 export 'src/data/file_data_store.dart' show FileDataStore;
+export 'src/data/opfs_data_store.dart' show OpfsDataStore;
 
 // Bring-your-own-crypto interfaces — implement these to plug encryption into
 // EncryptedBackend (cipher_kit, or any crypto lib, provides implementations).
