@@ -7,8 +7,8 @@ import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:test/test.dart';
+import 'package:cellar_test/cellar_test.dart';
 
-import '../../batteries/conformance_battery.dart';
 import '../../harness/temp_dir.dart';
 
 void main() {

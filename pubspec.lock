@@ -41,6 +41,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.2"
+  cellar_test:
+    dependency: "direct dev"
+    description:
+      path: cellar_test
+      relative: true
+    source: path
+    version: "0.0.0"
   cli_config:
     dependency: transitive
     description:
