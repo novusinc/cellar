@@ -83,9 +83,11 @@ When in doubt, read existing code in this repo and match it. Per-repo style cons
 ## Tool-specific notes
 
 - **The conformance battery is the contract.** Every `StorageBackend` —
-  shipped or custom — must pass `test/batteries/conformance_battery.dart`
-  identically, on the VM and in Chrome. A new backend's first test is one
-  `runStorageBackendConformance` invocation in each runner.
+  shipped or custom — must pass `runStorageBackendConformance` (the
+  `cellar_test` package, `cellar_test/`) identically, on the VM and in
+  Chrome. A new backend's first test is one invocation in each runner; a
+  backend in another repository takes `cellar_test` as a dev dependency by
+  `git` with a `path:` (see `cellar_test/README.md`).
 - **Prefixes are RAW string prefixes, S3-style.** `list('photos')` matches
   `photos2`; end with `/` to scope to a pseudo-directory. ChunkedBackend's
   physical suffix keys depend on raw matching — do not "fix" this to

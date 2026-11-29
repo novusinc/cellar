@@ -10,7 +10,6 @@ import '../batteries/cellar_battery.dart';
 import '../batteries/access_tracking_battery.dart';
 import '../batteries/free_bytes_battery.dart';
 import '../batteries/chunked_battery.dart';
-import '../batteries/conformance_battery.dart';
 import '../batteries/core_battery.dart';
 import '../batteries/encrypted_battery.dart';
 import '../batteries/eviction_battery.dart';
@@ -26,6 +25,7 @@ import '../batteries/verifying_battery.dart';
 import '../harness/fake_encryptor.dart';
 
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:cellar_test/cellar_test.dart';
 
 void main() {
   // ── The contract, over every pure backend ──

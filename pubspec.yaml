@@ -40,3 +40,8 @@ dev_dependencies:
 
   # Lint rules
   lints: ^6.0.0
+
+  # The StorageBackend conformance battery, a package of its own so that
+  # `test` is not a dependency of cellar (see cellar_test/README.md)
+  cellar_test:
+    path: cellar_test

@@ -1,0 +1,16 @@
+name: cellar_test
+description: >-
+  The StorageBackend contract as an executable specification, for backends that
+  live outside cellar's repository. Not published.
+publish_to: none
+
+environment:
+  sdk: ">=3.11.0 <4.0.0"
+
+dependencies:
+  # The contract under test.
+  cellar:
+    path: ..
+
+  # The battery is built from package:test groups and tests.
+  test: ^1.31.0

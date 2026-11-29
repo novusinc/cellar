@@ -2,6 +2,7 @@
 # Tests can never affect a consumer app's size either way (not in any
 # import graph); tooling and internal docs are repo concerns.
 test/
+cellar_test/
 tool/
 Makefile
 docs/
