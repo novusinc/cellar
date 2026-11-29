@@ -480,6 +480,7 @@ class OpfsDataStore with DisposeGuard implements DataStore {
         released = true;
         web.URL.revokeObjectURL(url);
       },
+      blob: file,
     );
   }
 

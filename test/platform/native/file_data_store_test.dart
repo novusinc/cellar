@@ -207,6 +207,15 @@ void main() {
   });
 
   group('materialize', () {
+    test('a handle has no Blob: that is the web\'s', () async {
+      await store.write('k', bytes(5, 1));
+
+      final handle = await store.materialize('k');
+      addTearDown(handle.release);
+
+      expect(handle.blob, isNull);
+    });
+
     test('shared gives the object\'s own path, with no copy', () async {
       await store.write('k', bytes(10, 1));
 
