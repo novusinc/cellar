@@ -1,0 +1,88 @@
+import 'dart:typed_data';
+
+import 'package:cellar/src/core/dispose_guard.dart';
+import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/data/data_entry.dart';
+import 'package:cellar/src/data/data_store.dart';
+
+/// Stub for the web-only [OpfsDataStore] on platforms without `dart:js_interop`: the
+/// constructor throws. It mirrors the web class's surface so code that compiles for both
+/// analyzes against one shape.
+class OpfsDataStore with DisposeGuard implements DataStore {
+  /// Throws [UnsupportedError]: the origin-private file system needs a browser.
+  OpfsDataStore(String directory, {DateTime Function() now = DateTime.now}) {
+    throw UnsupportedError(
+      'OpfsDataStore("$directory", now: $now) requires a browser '
+      '(dart:js_interop) and is web-only. On native, use FileDataStore.',
+    );
+  }
+
+  /// Always false off the web: there is no origin-private file system.
+  static bool get isSupported => false;
+
+  /// Mirrors the web constant.
+  static const String writeTempSuffix = '.cellar_write.';
+
+  @override
+  String get disposeLabel => 'OpfsDataStore';
+
+  Never _unsupported() => throw UnsupportedError('stub');
+
+  @override
+  Future<void> write(String key, Uint8List bytes) async => _unsupported();
+
+  @override
+  Future<void> writeStream(
+    String key,
+    Stream<List<int>> bytes, {
+    void Function(int written)? onProgress,
+  }) async => _unsupported();
+
+  @override
+  Stream<List<int>> readStream(String key) => _unsupported();
+
+  @override
+  Future<Uint8List> read(String key) async => _unsupported();
+
+  @override
+  Future<Uint8List> readRange(
+    String key, {
+    required int start,
+    required int length,
+  }) async => _unsupported();
+
+  @override
+  Future<DataEntry?> stat(String key) async => _unsupported();
+
+  @override
+  Future<bool> exists(String key) async => _unsupported();
+
+  @override
+  Future<void> delete(String key) async => _unsupported();
+
+  @override
+  Future<void> deletePrefix(String prefix) async => _unsupported();
+
+  @override
+  Future<List<DataEntry>> list(String prefix) async => _unsupported();
+
+  @override
+  Future<void> importFile(String key, String path, {bool move = false}) async =>
+      _unsupported();
+
+  @override
+  Future<MaterializedFile> materialize(
+    String key, {
+    bool exclusive = false,
+  }) async => _unsupported();
+
+  @override
+  Future<void> sweepLeftovers({
+    Duration olderThan = const Duration(minutes: 1),
+  }) async => _unsupported();
+
+  @override
+  Future<void> dispose() async {
+    markDisposed();
+  }
+}

@@ -9,6 +9,7 @@ import 'package:cellar/cellar_lowlevel.dart' hide FileDataStore;
 import 'package:cellar/src/data/file_data_store_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 
+import '../../batteries/data_store_battery.dart';
 import '../../harness/temp_dir.dart';
 
 /// The bytes-only native store: one file per object, written atomically, streamed, listed
@@ -41,142 +42,17 @@ void main() {
     ]..sort();
   }
 
+  runDataStoreBattery('FileDataStore', _NativeFixture.new);
+
   group('an object is one file of bytes', () {
-    test('write, read, stat and exists round trip', () async {
-      await store.write('a/b', bytes(100, 1));
-
-      expect(await store.read('a/b'), bytes(100, 1));
-      expect(await store.exists('a/b'), isTrue);
-      final entry = await store.stat('a/b');
-      expect(entry!.key, 'a/b');
-      expect(entry.size, 100);
-      expect(entry.modified.isUtc, isTrue);
-      expect(
-        entry.modified.difference(DateTime.now().toUtc()).inMinutes.abs(),
-        lessThan(2),
-      );
-    });
-
     test('there is no sidecar: the directory holds the one file', () async {
       await store.write('a/b', bytes(10, 1));
 
       expect(filesOnDisk(), ['a/b']);
     });
-
-    test('a write replaces what was at the key', () async {
-      await store.write('k', bytes(100, 1));
-      await store.write('k', bytes(40, 2));
-
-      expect(await store.read('k'), bytes(40, 2));
-      expect((await store.stat('k'))!.size, 40);
-    });
-
-    test('a missing object reads as not found, and stats as null', () async {
-      expect(await store.stat('nope'), isNull);
-      expect(await store.exists('nope'), isFalse);
-      await expectLater(store.read('nope'), throwsA(isA<FileNotFoundError>()));
-      await expectLater(
-        store.readStream('nope').toList(),
-        throwsA(isA<FileNotFoundError>()),
-      );
-      await expectLater(
-        store.readRange('nope', start: 0, length: 1),
-        throwsA(isA<FileNotFoundError>()),
-      );
-      await expectLater(
-        store.materialize('nope'),
-        throwsA(isA<FileNotFoundError>()),
-      );
-    });
-
-    test('a key that could leave the root is refused', () async {
-      for (final key in ['../x', '/x', 'a/../b', 'a b', '']) {
-        await expectLater(
-          store.write(key, bytes(1, 1)),
-          throwsA(isA<InvalidKeyError>()),
-          reason: key,
-        );
-      }
-      expect(filesOnDisk(), isEmpty);
-    });
-
-    test('using it after dispose fails', () async {
-      await store.dispose();
-
-      await expectLater(store.write('k', bytes(1, 1)), throwsStateError);
-      await expectLater(store.read('k'), throwsStateError);
-    });
-  });
-
-  group('streams and ranges', () {
-    test('writeStream stores what it is given and reports progress', () async {
-      final progress = <int>[];
-
-      await store.writeStream(
-        'k',
-        Stream.fromIterable([bytes(30, 1), bytes(20, 2), bytes(10, 3)]),
-        onProgress: progress.add,
-      );
-
-      expect(await store.read('k'), [
-        ...bytes(30, 1),
-        ...bytes(20, 2),
-        ...bytes(10, 3),
-      ]);
-      expect(progress, [30, 50, 60]);
-    });
-
-    test('readStream yields the bytes', () async {
-      await store.write('k', bytes(1000, 5));
-
-      final read = [for (final c in await store.readStream('k').toList()) ...c];
-
-      expect(read, bytes(1000, 5));
-    });
-
-    test('readRange reads only what is asked, and fewer at the end', () async {
-      await store.write('k', bytes(100, 0));
-
-      expect(await store.readRange('k', start: 10, length: 5), bytes(5, 10));
-      expect(
-        await store.readRange('k', start: 95, length: 50),
-        bytes(5, 95),
-        reason: 'the object ends before the range does',
-      );
-      expect(await store.readRange('k', start: 100, length: 5), isEmpty);
-    });
   });
 
   group('a write is atomic', () {
-    test('a stream that fails part-way keeps the previous object and leaves '
-        'no temp', () async {
-      await store.write('k', bytes(100, 1));
-      Stream<List<int>> failing() async* {
-        yield bytes(50, 9);
-        throw StateError('the source broke');
-      }
-
-      await expectLater(store.writeStream('k', failing()), throwsStateError);
-
-      expect(await store.read('k'), bytes(100, 1));
-      expect(filesOnDisk(), ['k']);
-    });
-
-    test(
-      'a stream that fails with no previous object leaves nothing',
-      () async {
-        Stream<List<int>> failing() async* {
-          yield bytes(50, 9);
-          throw StateError('the source broke');
-        }
-
-        await expectLater(store.writeStream('k', failing()), throwsStateError);
-
-        expect(await store.exists('k'), isFalse);
-        expect(filesOnDisk(), isEmpty);
-      },
-    );
-
     test('a process that dies before the promote keeps the previous object; '
         'what it left is not an object', () async {
       await store.write('k', bytes(100, 1));
@@ -236,43 +112,8 @@ void main() {
   });
 
   group('list', () {
-    setUp(() async {
-      await store.write('photos/a', bytes(10, 1));
-      await store.write('photos/b/c', bytes(20, 1));
-      await store.write('photos_old/d', bytes(30, 1));
-      await store.write('other', bytes(40, 1));
-    });
-
-    Future<Map<String, int>> sizes(String prefix) async => {
-      for (final e in await store.list(prefix)) e.key: e.size,
-    };
-
-    test('an empty prefix lists everything, with sizes', () async {
-      expect(await sizes(''), {
-        'photos/a': 10,
-        'photos/b/c': 20,
-        'photos_old/d': 30,
-        'other': 40,
-      });
-    });
-
-    test('a prefix ending in a slash is a subtree', () async {
-      expect(await sizes('photos/'), {'photos/a': 10, 'photos/b/c': 20});
-    });
-
-    test('a bare prefix is a raw string prefix', () async {
-      expect(await sizes('photos'), {
-        'photos/a': 10,
-        'photos/b/c': 20,
-        'photos_old/d': 30,
-      });
-    });
-
-    test('a prefix nothing has is empty', () async {
-      expect(await store.list('nothing/'), isEmpty);
-    });
-
     test('a tombstone and a write temp are not listed', () async {
+      await store.write('other', bytes(40, 1));
       File(
         '${tempDir.path}/root/other${FileDataStore.tombstoneSuffix}1',
       ).writeAsBytesSync([1]);
@@ -280,59 +121,13 @@ void main() {
         '${tempDir.path}/root/other${FileDataStore.writeTempSuffix}ab',
       ).writeAsBytesSync([1]);
 
-      expect((await sizes('other')).keys, ['other']);
-    });
-
-    test('a listing of many objects stats every one', () async {
-      for (var i = 0; i < 60; i++) {
-        await store.write('many/k$i', bytes(i + 1, 0));
-      }
-
-      final listed = await sizes('many/');
-
-      expect(listed.length, 60);
-      expect(listed['many/k59'], 60);
+      expect((await store.list('other')).map((e) => e.key), ['other']);
     });
   });
 
   group('delete', () {
-    setUp(() async {
-      await store.write('photos/a', bytes(10, 1));
-      await store.write('photos/b/c', bytes(20, 1));
-      await store.write('photos_old/d', bytes(30, 1));
-      await store.write('other', bytes(40, 1));
-    });
-
-    test(
-      'delete removes the one object, and is harmless when there is none',
-      () async {
-        await store.delete('other');
-        await store.delete('other');
-
-        expect(await store.exists('other'), isFalse);
-        expect(await store.exists('photos/a'), isTrue);
-      },
-    );
-
-    test('a slash-terminated prefix removes the subtree only', () async {
-      await store.deletePrefix('photos/');
-
-      expect((await store.list('')).map((e) => e.key).toSet(), {
-        'photos_old/d',
-        'other',
-      });
-    });
-
-    test(
-      'a bare prefix removes siblings that share the partial segment',
-      () async {
-        await store.deletePrefix('photos');
-
-        expect((await store.list('')).map((e) => e.key), ['other']);
-      },
-    );
-
     test('an empty prefix removes every object and keeps the root', () async {
+      await store.write('photos/a', bytes(10, 1));
       await store.deletePrefix('');
 
       expect(await store.list(''), isEmpty);
@@ -438,6 +233,33 @@ void main() {
       expect(await store.read('k'), bytes(10, 1));
     });
   });
+}
+
+/// The native store over a temp directory, for the shared `DataStore` battery.
+class _NativeFixture implements DataStoreFixture {
+  late Directory _dir;
+
+  @override
+  Future<void> setUp() async => _dir = await makeTempDir('data_store_battery_');
+
+  @override
+  Future<void> tearDown() async {
+    if (_dir.existsSync()) await _dir.delete(recursive: true);
+  }
+
+  @override
+  Future<DataStore> open() async => FileDataStore('${_dir.path}/root');
+
+  @override
+  Future<List<String>> leftovers() async {
+    final root = Directory('${_dir.path}/root');
+    if (!root.existsSync()) return [];
+    return [
+      for (final e in root.listSync(recursive: true))
+        if (e is File && e.path.contains(FileDataStore.writeTempSuffix))
+          e.path.substring(root.path.length + 1),
+    ];
+  }
 }
 
 class _Crash implements Exception {}
