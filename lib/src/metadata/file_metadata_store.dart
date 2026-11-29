@@ -81,10 +81,16 @@ abstract interface class FileMetadataStore {
   /// read must not fail for it.
   Future<void> noteUse(String partition, String key, DateTime at);
 
-  /// Brings the records into line with the bytes: [dataListing] is every object the
-  /// data store holds. A file with no record gets one (its key, size and written time
-  /// from the file, and the rest from the latest snapshot where there is one), and a
-  /// record with no file is removed. Runs when the database is missing, reset or
-  /// unreadable, and may be called at any time.
-  Future<RebuildReport> rebuild(Stream<DataEntry> dataListing);
+  /// Brings the records of [partition] into line with its bytes: [dataListing] is every
+  /// object the partition's data store holds. A file with no record gets one (its key,
+  /// size and written time from the file, and the rest from the latest snapshot where
+  /// there is one), and a record with no file is removed. Runs when the database is
+  /// missing, reset or unreadable, and may be called at any time.
+  ///
+  /// It takes one partition because each partition has its own data store (its own
+  /// folder, with its own backup and OS-cache rules), so no listing covers them all.
+  Future<RebuildReport> rebuild(
+    String partition,
+    Stream<DataEntry> dataListing,
+  );
 }
