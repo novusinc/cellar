@@ -23,6 +23,7 @@ import '../batteries/ledger_battery.dart';
 import '../batteries/metadata_keys_battery.dart';
 import '../batteries/reserved_prefix_battery.dart';
 import '../batteries/scope_battery.dart';
+import '../batteries/usage_source_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../batteries/verifying_battery.dart';
 import '../harness/fake_encryptor.dart';
@@ -74,6 +75,7 @@ void main() {
   runEvictionBattery();
   runFreeBytesBattery();
   runLedgerBattery();
+  runUsageSourceBattery();
   runMetadataKeysBattery();
   runReservedPrefixBattery();
 

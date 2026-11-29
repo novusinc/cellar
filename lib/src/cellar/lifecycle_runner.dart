@@ -4,7 +4,8 @@ import 'package:cellar/src/cellar/eviction_policy.dart';
 import 'package:cellar/src/cellar/lifecycle.dart';
 import 'package:cellar/src/cellar/storage_scope.dart';
 import 'package:cellar/src/core/object_info.dart';
-import 'package:cellar/src/decorators/ledger/usage_ledger.dart';
+import 'package:cellar/src/metadata/eviction_order.dart';
+import 'package:cellar/src/metadata/usage_source.dart';
 
 /// Callback for eviction failures. [key] is the victim that could not be
 /// deleted, or null when the partition pass itself failed (e.g. the
@@ -21,8 +22,8 @@ typedef EvictionErrorCallback =
 /// `runInterval`, walks each partition with rules and evicts.
 ///
 /// A partition that enforces its cap on write ([Lifecycle.enforceOnWrite]) is also
-/// driven by its `UsageLedger`: a write that takes it over the cap starts a pass at
-/// once, from the ledger, with no listing. One pass runs at a time for each
+/// driven by its [UsageSource]: a write that takes it over the cap starts a pass at
+/// once, from what the source knows, with no listing. One pass runs at a time for each
 /// partition, whether the timer or a write started it.
 ///
 /// Eviction is best-effort and resilient: a victim that fails to delete
@@ -58,20 +59,27 @@ class LifecycleRunner {
   /// Register a partition for lifecycle evaluation. Called by `Cellar`
   /// on each partition that has a non-null [Lifecycle].
   ///
-  /// [ledger] is the partition's `UsageLedger`, for a partition that enforces its cap
-  /// on write. The runner then loads it (one listing, in the background) and watches
-  /// it grow.
+  /// [usage] is what the partition's stack offers to say what it holds without
+  /// listing ([usageSourceOf]), or null for a stack that offers nothing: the runner
+  /// then lists, as it always did. Every question about size and order goes to it
+  /// when there is one. A partition that enforces its cap on write also has the
+  /// source brought up to date (in the background) and is told when it grows.
   void register(
     String name,
     StorageScope scope,
     Lifecycle lifecycle, {
-    UsageLedger? ledger,
+    UsageSource? usage,
   }) {
-    final p = _PartitionLifecycle(name, scope, lifecycle, ledger);
+    final p = _PartitionLifecycle(name, scope, lifecycle, usage);
     _partitions[name] = p;
-    if (ledger != null) {
-      p.unsubscribe = ledger.addGrowthListener(() => _onGrowth(p));
-      _track(_load(p));
+    if (usage != null &&
+        lifecycle.enforceOnWrite &&
+        lifecycle.maxBytes != null) {
+      p.unsubscribe = usage.addGrowthListener(
+        scope.prefix(''),
+        (bytes) => _onGrowth(p, bytes),
+      );
+      _track(_load(p, usage));
     }
     _restartTimer();
   }
@@ -133,16 +141,13 @@ class LifecycleRunner {
       throw StateError('partition "$name" has no lifecycle to free bytes from');
     }
     if (bytes <= 0) return 0;
-    return p.serial.run(() async {
-      var freed = 0;
-      for (final victim in _inPolicyOrder(p, await _objectsOf(p))) {
-        if (_disposed || freed >= bytes) break;
-        if (await _evictTracked(p, victim, EvictionReason.freeBytes)) {
-          freed += victim.size;
-        }
-      }
-      return freed;
-    });
+    return p.serial.run(
+      () => _evictWhile(
+        p,
+        EvictionReason.freeBytes,
+        (victims, freed) async => freed < bytes,
+      ),
+    );
   }
 
   /// Reduce the partition [name] to at most [maxBytes], evicting in that partition's
@@ -154,32 +159,9 @@ class LifecycleRunner {
     if (p == null) {
       throw StateError('partition "$name" has no lifecycle to shrink it by');
     }
-    return p.serial.run(() async {
-      final objects = await _objectsOf(p);
-      final total = objects.fold<int>(0, (a, o) => a + o.size);
-      if (total <= maxBytes) return 0;
-      var freed = 0;
-      for (final victim in _inPolicyOrder(p, objects)) {
-        if (_disposed || total - freed <= maxBytes) break;
-        if (await _evictTracked(p, victim, EvictionReason.shrinkTo)) {
-          freed += victim.size;
-        }
-      }
-      return freed;
-    });
-  }
-
-  /// [objects] in the order [p]'s policy evicts them: a tie is broken by key, so the
-  /// order is deterministic.
-  List<ObjectInfo> _inPolicyOrder(
-    _PartitionLifecycle p,
-    Iterable<ObjectInfo> objects,
-  ) {
-    final policy = p.lifecycle.evictionPolicy;
-    return [...objects]..sort((a, b) {
-      final byPolicy = policy.compare(a, b);
-      return byPolicy != 0 ? byPolicy : a.key.compareTo(b.key);
-    });
+    return p.serial.run(
+      () => _evictDownTo(p, maxBytes, EvictionReason.shrinkTo),
+    );
   }
 
   /// Run wipeOnOpen across all partitions whose lifecycle requests it.
@@ -220,24 +202,12 @@ class LifecycleRunner {
     }
   }
 
-  /// What [p] holds: from its ledger when it has one that is loaded (no listing), and
-  /// from a listing when not.
-  Future<List<ObjectInfo>> _objectsOf(_PartitionLifecycle p) async {
-    final ledger = p.ledger;
-    final prefix = p.scope.prefix('');
-    if (ledger != null && ledger.isLoaded(prefix)) {
-      return p.scope.scoped(ledger.entriesUnder(prefix));
-    }
-    return p.scope.list('');
-  }
-
   // ── Eviction on write ───────────────────────────────────────────────────────
 
-  /// Loads [p]'s ledger with one listing, in the background.
-  Future<void> _load(_PartitionLifecycle p) async {
+  /// Brings [usage] up to date for [p], in the background: a ledger is loaded by it.
+  Future<void> _load(_PartitionLifecycle p, UsageSource usage) async {
     try {
-      // A listing through the scope passes through the ledger, which takes it.
-      await p.scope.list('');
+      await usage.reconcile(p.scope.prefix(''));
     } catch (e) {
       onEvictionError?.call(p.name, null, e);
     }
@@ -252,31 +222,24 @@ class LifecycleRunner {
     );
   }
 
-  /// The ledger of [p] grew: if that took the partition over its cap, a pass is
-  /// started. Runs inside the write that grew it, so it starts work and returns, and
-  /// it does not throw.
-  void _onGrowth(_PartitionLifecycle p) {
+  /// The source of [p] says the partition now holds [bytes], more than it did: if that
+  /// is over the cap, a pass is started. Runs inside the write that grew it, so it
+  /// starts work and returns, and it does not throw.
+  void _onGrowth(_PartitionLifecycle p, int bytes) {
     if (_disposed) return;
     try {
-      if (p.lifecycle.enforceOnWrite && _overCap(p)) {
+      final maxBytes = p.lifecycle.maxBytes;
+      if (maxBytes != null && bytes > maxBytes) {
         _schedule(
           'partition:${p.name}',
           p.name,
           p.serial,
-          () => _enforceFromLedger(p),
+          () => _evictDownTo(p, maxBytes, EvictionReason.partitionCap),
         );
       }
     } catch (e) {
       onEvictionError?.call(p.name, null, e);
     }
-  }
-
-  bool _overCap(_PartitionLifecycle p) {
-    final maxBytes = p.lifecycle.maxBytes;
-    final ledger = p.ledger;
-    if (maxBytes == null || ledger == null) return false;
-    final prefix = p.scope.prefix('');
-    return ledger.isLoaded(prefix) && ledger.bytesUnder(prefix) > maxBytes;
   }
 
   /// Runs [run] under [serial], and again once more if something asks for it while
@@ -316,41 +279,89 @@ class LifecycleRunner {
     }
   }
 
-  /// Bring [p] under its cap from its ledger: the objects, in the policy's order, with
-  /// no listing. The ledger is read again after each eviction, so a pass stops as soon
-  /// as the partition fits, whatever else was written or freed meanwhile.
-  Future<void> _enforceFromLedger(_PartitionLifecycle p) async {
-    final maxBytes = p.lifecycle.maxBytes;
-    final ledger = p.ledger;
-    if (maxBytes == null || ledger == null || !_overCap(p)) return;
-    final prefix = p.scope.prefix('');
-    final ordered = _inPolicyOrder(
-      p,
-      p.scope.scoped(ledger.entriesUnder(prefix)),
-    );
-    for (final victim in ordered) {
-      if (_disposed || ledger.bytesUnder(prefix) <= maxBytes) break;
-      await _evictTracked(p, victim, EvictionReason.partitionCap);
+  /// Evict from [p], in its policy's order, until it holds at most [maxBytes]: the
+  /// bytes are read again after each eviction, so a pass stops as soon as the
+  /// partition fits, whatever else was written or freed meanwhile. Returns the bytes
+  /// this pass freed.
+  Future<int> _evictDownTo(
+    _PartitionLifecycle p,
+    int maxBytes,
+    EvictionReason reason,
+  ) => _evictWhile(
+    p,
+    reason,
+    (victims, freed) async => await victims.remaining(freed) > maxBytes,
+  );
+
+  /// Evict [p]'s objects one at a time, in its policy's order, for as long as [more]
+  /// says to. A victim that is kept, or fails to delete, is skipped WITHOUT counting
+  /// toward what was freed: it still occupies the partition, so the pass goes on to
+  /// the next one. Returns the bytes freed.
+  Future<int> _evictWhile(
+    _PartitionLifecycle p,
+    EvictionReason reason,
+    Future<bool> Function(_Victims victims, int freed) more, {
+    List<ObjectInfo>? listed,
+  }) async {
+    final victims = await _Victims.open(p, listed: listed);
+    var freed = 0;
+    while (!_disposed && await more(victims, freed)) {
+      final victim = await victims.next();
+      if (victim == null) break;
+      if (await _evictTracked(p, victim, reason)) {
+        freed += victim.size;
+      } else {
+        victims.kept();
+      }
     }
+    return freed;
   }
 
-  /// [_evict], and when an eviction guard declined: if the object is in fact gone,
-  /// the ledger holds a stale entry (it was removed behind the cellar's back), which
-  /// would count against the cap and be tried by every pass; it is dropped.
+  /// Evict what [p] holds that was written before [cutoff], oldest first, and return
+  /// the keys evicted. An object the application keeps stays, expired or not.
+  /// [listed] is a listing the caller already has, which is used instead of asking
+  /// again.
+  Future<Set<String>> _expire(
+    _PartitionLifecycle p,
+    DateTime cutoff,
+    List<ObjectInfo>? listed,
+  ) async {
+    final evicted = <String>{};
+    final victims = await _Victims.open(
+      p,
+      policy: EvictionPolicy.oldestWritten,
+      listed: listed,
+    );
+    // Oldest first, so the first object that is not expired ends the walk.
+    for (var v = await victims.next(); v != null; v = await victims.next()) {
+      if (_disposed || !v.lastModified.isBefore(cutoff)) break;
+      if (await _evictTracked(p, v, EvictionReason.expired)) {
+        evicted.add(v.key);
+      } else {
+        victims.kept();
+      }
+    }
+    return evicted;
+  }
+
+  /// [_evict], and when an eviction guard declined: if the object is in fact gone, the
+  /// partition's usage source holds a stale entry (it was removed behind the cellar's
+  /// back), which would count against the cap and be tried by every pass; it is
+  /// dropped.
   Future<bool> _evictTracked(
     _PartitionLifecycle p,
     ObjectInfo info,
     EvictionReason reason,
   ) async {
     final evicted = await _evict(p, info, reason);
-    final ledger = p.ledger;
-    if (!evicted && ledger != null && p.lifecycle.evictionGuard != null) {
+    final usage = p.usage;
+    if (!evicted && usage != null && p.lifecycle.evictionGuard != null) {
       try {
         if (await p.scope.head(info.key) == null) {
-          ledger.forget(p.scope.key(info.key));
+          await usage.forget(p.scope.key(info.key));
         }
       } catch (_) {
-        // The entry stays until the next listing puts the ledger right.
+        // The entry stays until the next reconcile puts the source right.
       }
     }
     return evicted;
@@ -362,41 +373,39 @@ class LifecycleRunner {
       if (p.lifecycle.maxBytes == null && p.lifecycle.maxAge == null) return;
     }
 
-    final all = await p.scope.list('');
-    if (all.isEmpty) return;
+    // A source that can be wrong about the storage beneath it is put right first, so
+    // that what the pass decides from is as true as a listing would be.
+    final usage = p.usage;
+    if (usage != null) await usage.reconcile(p.scope.prefix(''));
 
-    // Oldest written first: the order age eviction walks, and the base order the
-    // policy re-sorts for the size cap.
-    final sorted = [...all]
-      ..sort((a, b) => a.lastModified.compareTo(b.lastModified));
+    // Without a source the pass lists, once, for both rules.
+    final listed = usage == null ? await p.scope.list('') : null;
+    if (listed != null && listed.isEmpty) return;
 
-    final now = _now().toUtc();
     final maxAge = p.lifecycle.maxAge;
     final maxBytes = p.lifecycle.maxBytes;
 
-    // Pass 1: age-based eviction. An object the application keeps (canEvict)
-    // stays, expired or not.
+    // Pass 1: age-based eviction.
+    var remaining = listed;
     if (maxAge != null) {
-      final cutoff = now.subtract(maxAge);
-      for (final info in [...sorted]) {
-        if (!info.lastModified.isBefore(cutoff)) continue;
-        if (await _evict(p, info, EvictionReason.expired)) sorted.remove(info);
+      final cutoff = _now().toUtc().subtract(maxAge);
+      final expired = await _expire(p, cutoff, listed);
+      if (listed != null) {
+        remaining = [
+          for (final info in listed)
+            if (!expired.contains(info.key)) info,
+        ];
       }
     }
 
-    // Pass 2: size-based eviction in the policy's order. A victim that is kept,
-    // or fails to delete, is skipped WITHOUT subtracting its size — it still
-    // occupies the cap, so the pass keeps evicting the next ones until under the
-    // limit.
+    // Pass 2: size-based eviction in the policy's order.
     if (maxBytes != null) {
-      var total = sorted.fold<int>(0, (a, b) => a + b.size);
-      if (total <= maxBytes) return;
-      for (final victim in _inPolicyOrder(p, sorted)) {
-        if (total <= maxBytes) break;
-        if (await _evict(p, victim, EvictionReason.partitionCap)) {
-          total -= victim.size;
-        }
-      }
+      await _evictWhile(
+        p,
+        EvictionReason.partitionCap,
+        (victims, freed) async => await victims.remaining(freed) > maxBytes,
+        listed: remaining,
+      );
     }
   }
 
@@ -447,19 +456,151 @@ class LifecycleRunner {
 }
 
 class _PartitionLifecycle {
-  _PartitionLifecycle(this.name, this.scope, this.lifecycle, this.ledger);
+  _PartitionLifecycle(this.name, this.scope, this.lifecycle, this.usage);
   final String name;
   final StorageScope scope;
   final Lifecycle lifecycle;
 
-  /// The partition's usage ledger, when it enforces its cap on write.
-  final UsageLedger? ledger;
+  /// What the partition's stack offers to say what it holds without listing, or null
+  /// for a stack that offers nothing.
+  final UsageSource? usage;
 
   /// Runs this partition's passes one at a time, whoever starts them.
   final _Serial serial = _Serial();
 
-  /// Stops listening to [ledger].
+  /// Stops listening to [usage].
   void Function()? unsubscribe;
+}
+
+/// A partition's objects in the order they are evicted, handed out one at a time.
+///
+/// From a [UsageSource] with a named order they are read a page at a time, so a pass
+/// that frees a few objects reads a few, however many the partition holds; from a
+/// listing (a stack with no source, a source that cannot answer yet, a policy of
+/// your own) they are all in hand and sorted.
+class _Victims {
+  _Victims.paged(this._p, this._usage, this._order, this._total)
+    : _objects = null;
+
+  _Victims.listed(this._p, this._objects, this._total, {UsageSource? usage})
+    : _usage = usage,
+      _order = null;
+
+  /// How many objects a page holds.
+  static const int _pageSize = 64;
+
+  final _PartitionLifecycle _p;
+
+  /// The source asked for the bytes the partition holds now, when there is one.
+  final UsageSource? _usage;
+
+  /// The named order read a page at a time, or null when [_objects] is in hand.
+  final EvictionOrder? _order;
+  final List<ObjectInfo>? _objects;
+
+  /// The bytes the partition held when the pass began.
+  final int _total;
+
+  /// The page in hand, and where in it the next object is.
+  List<ObjectInfo> _page = const [];
+  int _at = 0;
+
+  /// Objects handed out that were not evicted: they keep their place in the order,
+  /// and the next page starts after them.
+  int _skip = 0;
+
+  /// Whether the last page was the last one.
+  bool _exhausted = false;
+
+  /// The objects of [p] in the order of [policy] (its own by default). [listed] is a
+  /// listing the caller already has, used when this has to list.
+  static Future<_Victims> open(
+    _PartitionLifecycle p, {
+    EvictionPolicy? policy,
+    List<ObjectInfo>? listed,
+  }) async {
+    policy ??= p.lifecycle.evictionPolicy;
+    final usage = p.usage;
+    final prefix = p.scope.prefix('');
+    if (usage != null && listed == null) {
+      final total = await usage.bytesUnder(prefix);
+      if (total != null) {
+        final order = policy.order;
+        if (order != null) return _Victims.paged(p, usage, order, total);
+        // A policy of your own has no index to read it by: every candidate, and the
+        // policy ranks them.
+        final every = await usage.candidates(
+          prefix,
+          order: EvictionOrder.oldestWritten,
+        );
+        if (every != null) {
+          return _Victims.listed(
+            p,
+            _inOrder(policy, p.scope.scoped(every)),
+            total,
+            usage: usage,
+          );
+        }
+      }
+    }
+    final objects = listed ?? await p.scope.list('');
+    return _Victims.listed(
+      p,
+      _inOrder(policy, objects),
+      objects.fold<int>(0, (a, o) => a + o.size),
+    );
+  }
+
+  /// [objects] in [policy]'s order: a tie is broken by key, so it is deterministic.
+  static List<ObjectInfo> _inOrder(
+    EvictionPolicy policy,
+    Iterable<ObjectInfo> objects,
+  ) => [...objects]
+    ..sort((a, b) {
+      final byPolicy = policy.compare(a, b);
+      return byPolicy != 0 ? byPolicy : a.key.compareTo(b.key);
+    });
+
+  /// The bytes the partition holds, having freed [freed] since the pass began: read
+  /// from the source again when there is one, so what was written or freed meanwhile
+  /// counts, and worked out from what the pass saw when there is not.
+  Future<int> remaining(int freed) async {
+    final usage = _usage;
+    if (usage != null) {
+      final now = await usage.bytesUnder(_p.scope.prefix(''));
+      if (now != null) return now;
+    }
+    return _total - freed;
+  }
+
+  /// The next object to evict, or null when there is none left.
+  Future<ObjectInfo?> next() async {
+    final objects = _objects;
+    if (objects != null) {
+      return _at < objects.length ? objects[_at++] : null;
+    }
+    if (_at >= _page.length) {
+      if (_exhausted) return null;
+      await _fetch();
+      if (_page.isEmpty) return null;
+    }
+    return _page[_at++];
+  }
+
+  /// The object [next] last returned was not evicted, so it keeps its place.
+  void kept() => _skip++;
+
+  Future<void> _fetch() async {
+    final batch = await _usage!.candidates(
+      _p.scope.prefix(''),
+      order: _order!,
+      limit: _pageSize,
+      skip: _skip,
+    );
+    _page = batch == null ? const [] : _p.scope.scoped(batch);
+    _at = 0;
+    if (batch == null || batch.length < _pageSize) _exhausted = true;
+  }
 }
 
 /// Whether a pass for something is running, and whether another was asked for

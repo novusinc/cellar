@@ -62,6 +62,7 @@ library;
 export 'src/cellar/cellar.dart' show Cellar;
 export 'src/cellar/cellar_encryption.dart' show CellarEncryption;
 export 'src/cellar/lifecycle.dart' show Lifecycle;
+export 'src/metadata/eviction_order.dart' show EvictionOrder;
 export 'src/cellar/eviction_policy.dart'
     show
         CanEvict,

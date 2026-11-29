@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cellar/src/core/object_info.dart';
+import 'package:cellar/src/metadata/eviction_order.dart';
 
 /// Metadata key under which access tracking records when an object was last
 /// read: microseconds since the Unix epoch, UTC, as a decimal string.
@@ -51,10 +52,26 @@ abstract class EvictionPolicy {
   /// Negative when [a] is evicted before [b], positive when after, and 0 when the
   /// policy has no preference (the runner then orders them by key).
   int compare(ObjectInfo a, ObjectInfo b);
+
+  /// The named order this policy is, or null for one of your own. A backend that
+  /// knows what it holds (a `UsageSource`) serves a named order from an index, a few
+  /// objects at a time; for a policy with no name it hands over every candidate and
+  /// [compare] ranks them.
+  EvictionOrder? get order => null;
+
+  /// The policy that is [order]: the one the built-in values stand for.
+  static EvictionPolicy of(EvictionOrder order) => switch (order) {
+    EvictionOrder.oldestWritten => oldestWritten,
+    EvictionOrder.leastRecentlyUsed => leastRecentlyUsed,
+    EvictionOrder.leastFrequentlyUsed => leastFrequentlyUsed,
+  };
 }
 
 class _OldestWritten extends EvictionPolicy {
   const _OldestWritten();
+
+  @override
+  EvictionOrder get order => EvictionOrder.oldestWritten;
 
   @override
   int compare(ObjectInfo a, ObjectInfo b) =>
@@ -65,12 +82,18 @@ class _LeastRecentlyUsed extends EvictionPolicy {
   const _LeastRecentlyUsed();
 
   @override
+  EvictionOrder get order => EvictionOrder.leastRecentlyUsed;
+
+  @override
   int compare(ObjectInfo a, ObjectInfo b) =>
       _lastUsedMicros(a).compareTo(_lastUsedMicros(b));
 }
 
 class _LeastFrequentlyUsed extends EvictionPolicy {
   const _LeastFrequentlyUsed();
+
+  @override
+  EvictionOrder get order => EvictionOrder.leastFrequentlyUsed;
 
   @override
   int compare(ObjectInfo a, ObjectInfo b) {
