@@ -4,6 +4,7 @@ import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
+import 'package:cellar/src/data/staged_object.dart';
 
 /// Web stub for the native-only [FileDataStore]: the constructor throws. It mirrors the native
 /// class's cross-platform surface so code that compiles for both analyzes against one shape;
@@ -24,6 +25,9 @@ class FileDataStore with DisposeGuard implements DataStore {
   /// Mirrors the native constant.
   static const String tombstoneSuffix = '.cellar_tombstone.';
 
+  /// Mirrors the native constant.
+  static const String stagedDirectory = '.cellar_staged';
+
   @override
   String get disposeLabel => 'FileDataStore';
 
@@ -31,6 +35,34 @@ class FileDataStore with DisposeGuard implements DataStore {
 
   @override
   Future<void> write(String key, Uint8List bytes) async => _unsupported();
+
+  @override
+  Future<StagedObject> stage(
+    Stream<List<int>> bytes, {
+    void Function(int written)? onProgress,
+  }) async => _unsupported();
+
+  @override
+  Future<StagedObject> stageBytes(Uint8List bytes) async => _unsupported();
+
+  @override
+  Future<StagedObject> stageFile(String path, {bool move = false}) async =>
+      _unsupported();
+
+  @override
+  Future<bool> promote(String id, String key) async => _unsupported();
+
+  @override
+  Future<void> discardStaged(String id) async => _unsupported();
+
+  @override
+  Future<void> returnStaged(String id, String path) async => _unsupported();
+
+  @override
+  Future<bool> isStaged(String id) async => _unsupported();
+
+  @override
+  Future<List<StagedObject>> listStaged() async => _unsupported();
 
   @override
   Future<void> writeStream(

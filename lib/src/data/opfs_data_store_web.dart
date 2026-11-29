@@ -9,6 +9,7 @@ import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
+import 'package:cellar/src/data/staged_object.dart';
 import 'package:web/web.dart' as web;
 
 /// A [DataStore] over the browser's **origin-private file system** (OPFS): files only this
@@ -58,6 +59,10 @@ class OpfsDataStore with DisposeGuard implements DataStore {
   /// Marks the temp file of a write in progress: the key's file name, this, the microsecond
   /// the write began and a random token. As in the native store.
   static const String writeTempSuffix = '.cellar_write.';
+
+  /// The folder, inside the store's directory, that staged objects wait in. A segment of a
+  /// key cannot begin with a dot, so no key names it or anything in it.
+  static const String stagedDirectory = '.cellar_staged';
 
   @override
   String get disposeLabel => 'OpfsDataStore';
@@ -181,11 +186,26 @@ class OpfsDataStore with DisposeGuard implements DataStore {
   /// a rename while another one onto the same name, or something holding the file, has it
   /// locked (`NoModificationAllowedError`): that passes in moments, so the rename is tried
   /// again after a short, growing, random wait. Whichever rename comes last is the object.
-  Future<void> _rename(web.FileSystemFileHandle handle, String name) async {
+  ///
+  /// With [into] the file is moved to that directory as well as renamed, which is how a
+  /// staged object becomes the object at a key.
+  Future<void> _rename(
+    web.FileSystemFileHandle handle,
+    String name, {
+    web.FileSystemDirectoryHandle? into,
+  }) async {
     for (var attempt = 1; ; attempt++) {
       try {
-        await (handle as JSObject)
-            .callMethod<JSPromise<JSAny?>>('move'.toJS, name.toJS)
+        await (into == null
+                ? (handle as JSObject).callMethod<JSPromise<JSAny?>>(
+                    'move'.toJS,
+                    name.toJS,
+                  )
+                : (handle as JSObject).callMethod<JSPromise<JSAny?>>(
+                    'move'.toJS,
+                    into,
+                    name.toJS,
+                  ))
             .toDart;
         return;
       } on Object catch (e) {
@@ -255,6 +275,174 @@ class OpfsDataStore with DisposeGuard implements DataStore {
         onProgress?.call(written);
       }
     });
+  }
+
+  // ── A write in two steps ──
+
+  static final RegExp _stagedId = RegExp(r'^[0-9]+-[0-9a-f]+$');
+
+  void _checkStagedId(String id) {
+    if (!_stagedId.hasMatch(id)) {
+      throw ArgumentError.value(id, 'id', 'is not the id of a staged object');
+    }
+  }
+
+  /// The folder of staged objects, or null when there is none (and [create] is false).
+  Future<web.FileSystemDirectoryHandle?> _stagedDir({
+    required bool create,
+  }) async => _child(await _root(), stagedDirectory, create: create);
+
+  /// Stages what [fill] writes: a file in the staged folder, named by the microsecond it was
+  /// begun and a random token, closed whole or removed.
+  Future<StagedObject> _stage(
+    Future<void> Function(web.FileSystemWritableFileStream writable) fill,
+  ) async {
+    final directory = (await _stagedDir(create: true))!;
+    final token = [
+      for (var i = 0; i < 2; i++)
+        _random.nextInt(0x100000000).toRadixString(16),
+    ].join();
+    final id = '${_now().toUtc().microsecondsSinceEpoch}-$token';
+    web.FileSystemWritableFileStream? writable;
+    try {
+      final handle = await directory
+          .getFileHandle(id, web.FileSystemGetFileOptions(create: true))
+          .toDart;
+      writable = await handle.createWritable().toDart;
+      await fill(writable);
+      await writable.close().toDart;
+      writable = null;
+      final file = await handle.getFile().toDart;
+      return StagedObject(
+        id: id,
+        size: file.size,
+        modified: DateTime.fromMillisecondsSinceEpoch(
+          file.lastModified,
+          isUtc: true,
+        ),
+      );
+    } on Object catch (e) {
+      await _discard(directory, id, writable);
+      throw _asWriteError(id, e);
+    }
+  }
+
+  @override
+  Future<StagedObject> stage(
+    Stream<List<int>> bytes, {
+    void Function(int written)? onProgress,
+  }) {
+    checkNotDisposed();
+    return _stage((writable) async {
+      var written = 0;
+      await for (final chunk in bytes) {
+        final data = chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+        await writable.write(data.toJS).toDart;
+        written += data.length;
+        onProgress?.call(written);
+      }
+    });
+  }
+
+  @override
+  Future<StagedObject> stageBytes(Uint8List bytes) {
+    checkNotDisposed();
+    return _stage((writable) => writable.write(bytes.toJS).toDart);
+  }
+
+  /// A browser has no file paths, so there is no file to stage.
+  @override
+  Future<StagedObject> stageFile(String path, {bool move = false}) async {
+    throw UnsupportedError(
+      'OpfsDataStore cannot stage a file: a browser has no file paths. '
+      'Stage its bytes with stage.',
+    );
+  }
+
+  @override
+  Future<bool> promote(String id, String key) async {
+    checkNotDisposed();
+    _checkStagedId(id);
+    final staged = await _stagedDir(create: false);
+    if (staged == null) return false;
+    final web.FileSystemFileHandle handle;
+    try {
+      handle = await staged.getFileHandle(id).toDart;
+    } on Object catch (e) {
+      if (_isMissing(e)) return false;
+      rethrow;
+    }
+    final (directory, name) = await _locate(key, create: true);
+    try {
+      await _rename(handle, name, into: directory);
+    } on Object catch (e) {
+      // Another tab promoted the same object first: that is a promotion done.
+      if (_isMissing(e)) return false;
+      throw _asWriteError(key, e);
+    }
+    return true;
+  }
+
+  @override
+  Future<void> discardStaged(String id) async {
+    checkNotDisposed();
+    _checkStagedId(id);
+    final staged = await _stagedDir(create: false);
+    if (staged != null) await _remove(staged, id);
+  }
+
+  /// A browser has no file paths to return a staged object to.
+  @override
+  Future<void> returnStaged(String id, String path) async {
+    throw UnsupportedError(
+      'OpfsDataStore cannot return a staged object to a path: a browser has '
+      'no file paths.',
+    );
+  }
+
+  @override
+  Future<bool> isStaged(String id) async {
+    checkNotDisposed();
+    _checkStagedId(id);
+    final staged = await _stagedDir(create: false);
+    if (staged == null) return false;
+    try {
+      await staged.getFileHandle(id).toDart;
+      return true;
+    } on Object catch (e) {
+      if (_isMissing(e)) return false;
+      rethrow;
+    }
+  }
+
+  @override
+  Future<List<StagedObject>> listStaged() async {
+    checkNotDisposed();
+    final staged = await _stagedDir(create: false);
+    if (staged == null) return [];
+    final found = <StagedObject>[];
+    for (final entry in await _entries(staged)) {
+      if (entry.isDirectory || !_stagedId.hasMatch(entry.name)) continue;
+      try {
+        final file = await (entry.handle as web.FileSystemFileHandle)
+            .getFile()
+            .toDart;
+        found.add(
+          StagedObject(
+            id: entry.name,
+            size: file.size,
+            modified: DateTime.fromMillisecondsSinceEpoch(
+              file.lastModified,
+              isUtc: true,
+            ),
+          ),
+        );
+      } on Object catch (e) {
+        // One promoted or discarded between the walk and the open is simply not there.
+        if (!_isMissing(e)) rethrow;
+      }
+    }
+    return found;
   }
 
   // ── Read ──
@@ -355,6 +543,8 @@ class OpfsDataStore with DisposeGuard implements DataStore {
     // ends in '/' is exactly a subtree; a bare one is a raw string prefix: the object named by
     // it, the subtree under it and every sibling that shares the partial segment.
     for (final entry in await _entries(parent)) {
+      // What is staged is not an object: it is its caller's, not this prefix's.
+      if (entry.name == stagedDirectory) continue;
       if (entry.name.startsWith(partial)) await _remove(parent, entry.name);
     }
   }
@@ -396,6 +586,7 @@ class OpfsDataStore with DisposeGuard implements DataStore {
     ) async {
       for (final entry in await _entries(directory)) {
         if (!entry.name.startsWith(partial)) continue;
+        if (entry.name == stagedDirectory) continue;
         if (entry.isDirectory) {
           await walk(
             entry.handle as web.FileSystemDirectoryHandle,
@@ -494,6 +685,7 @@ class OpfsDataStore with DisposeGuard implements DataStore {
     final cutoff = _now().toUtc().subtract(olderThan).microsecondsSinceEpoch;
     Future<void> sweep(web.FileSystemDirectoryHandle directory) async {
       for (final entry in await _entries(directory)) {
+        if (entry.name == stagedDirectory) continue;
         if (entry.isDirectory) {
           await sweep(entry.handle as web.FileSystemDirectoryHandle);
           continue;

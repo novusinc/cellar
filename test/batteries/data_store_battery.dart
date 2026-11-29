@@ -442,5 +442,160 @@ void runDataStoreBattery(String label, DataStoreFixture Function() create) {
         expect(await store.read('o9'), _bytes(10, 9));
       });
     });
+
+    group('a write in two steps', () {
+      test('a staged object is not an object until it is promoted', () async {
+        final staged = await store.stageBytes(_bytes(100, 1));
+
+        expect(staged.size, 100);
+        expect(await store.isStaged(staged.id), isTrue);
+        expect(await store.exists('k'), isFalse);
+        expect(await store.list(''), isEmpty, reason: 'nothing lists it');
+
+        expect(await store.promote(staged.id, 'a/k'), isTrue);
+
+        expect(await store.read('a/k'), _bytes(100, 1));
+        expect((await store.stat('a/k'))!.size, 100);
+        expect(await store.isStaged(staged.id), isFalse);
+        expect(await store.listStaged(), isEmpty);
+        expect((await store.list('')).map((e) => e.key), ['a/k']);
+      });
+
+      test('a stream is staged whole, and its progress is told', () async {
+        final progress = <int>[];
+        final staged = await store.stage(
+          Stream.fromIterable([_bytes(10, 1), _bytes(20, 2)]),
+          onProgress: progress.add,
+        );
+
+        expect(staged.size, 30);
+        expect(progress, [10, 30]);
+        expect(await store.promote(staged.id, 'k'), isTrue);
+        expect(await store.read('k'), [..._bytes(10, 1), ..._bytes(20, 2)]);
+      });
+
+      test('a stream that fails leaves nothing staged', () async {
+        final failing = Stream<List<int>>.fromFutures([
+          Future.value(_bytes(10, 1)),
+          Future.error(StateError('boom')),
+        ]);
+
+        await expectLater(store.stage(failing), throwsA(isA<StateError>()));
+
+        expect(await store.listStaged(), isEmpty);
+      });
+
+      test('a promotion replaces the object that is there', () async {
+        await store.write('k', _bytes(10, 1));
+        final staged = await store.stageBytes(_bytes(20, 2));
+
+        expect(await store.read('k'), _bytes(10, 1), reason: 'not yet');
+        expect(await store.promote(staged.id, 'k'), isTrue);
+
+        expect(await store.read('k'), _bytes(20, 2));
+        expect(await store.list(''), hasLength(1));
+      });
+
+      test(
+        'a promotion can be repeated: the second finds nothing to do',
+        () async {
+          final staged = await store.stageBytes(_bytes(10, 1));
+
+          expect(await store.promote(staged.id, 'k'), isTrue);
+          expect(await store.promote(staged.id, 'k'), isFalse);
+          expect(await store.promote(staged.id, 'other'), isFalse);
+
+          expect(await store.read('k'), _bytes(10, 1));
+          expect(await store.exists('other'), isFalse);
+        },
+      );
+
+      test('promoting what was never staged does nothing', () async {
+        await store.write('k', _bytes(10, 1));
+
+        expect(await store.promote('1-abc', 'k'), isFalse);
+
+        expect(await store.read('k'), _bytes(10, 1));
+      });
+
+      test('an id that is not one is refused', () async {
+        expect(() => store.promote('../k', 'k'), throwsArgumentError);
+        expect(() => store.isStaged('a/b'), throwsArgumentError);
+        expect(() => store.discardStaged(''), throwsArgumentError);
+      });
+
+      test(
+        'a discarded staged object is gone, and discarding again is harmless',
+        () async {
+          final staged = await store.stageBytes(_bytes(10, 1));
+
+          await store.discardStaged(staged.id);
+          await store.discardStaged(staged.id);
+
+          expect(await store.isStaged(staged.id), isFalse);
+          expect(await store.promote(staged.id, 'k'), isFalse);
+          expect(await store.exists('k'), isFalse);
+        },
+      );
+
+      test('listStaged says what is staged, and how large', () async {
+        final a = await store.stageBytes(_bytes(10, 1));
+        final b = await store.stageBytes(_bytes(20, 2));
+
+        final listed = await store.listStaged();
+
+        expect(listed.map((s) => s.id).toSet(), {a.id, b.id});
+        expect({for (final s in listed) s.id: s.size}, {a.id: 10, b.id: 20});
+      });
+
+      test('deleting every object leaves what is staged', () async {
+        await store.write('a/1', _bytes(1, 1));
+        final staged = await store.stageBytes(_bytes(10, 1));
+
+        await store.deletePrefix('');
+
+        expect(await store.list(''), isEmpty);
+        expect(await store.isStaged(staged.id), isTrue);
+        expect(await store.promote(staged.id, 'k'), isTrue);
+        expect(await store.read('k'), _bytes(10, 1));
+      });
+
+      test('the sweep of interrupted writes leaves what is staged', () async {
+        final staged = await store.stageBytes(_bytes(10, 1));
+
+        await store.sweepLeftovers(olderThan: Duration.zero);
+
+        expect(await store.isStaged(staged.id), isTrue);
+      });
+
+      test('one instance stages and another promotes', () async {
+        final other = await fixture.open();
+        addTearDown(other.dispose);
+        final staged = await store.stageBytes(_bytes(10, 1));
+
+        expect((await other.listStaged()).single.id, staged.id);
+        expect(await other.promote(staged.id, 'k'), isTrue);
+
+        expect(await store.read('k'), _bytes(10, 1));
+        expect(await store.promote(staged.id, 'k'), isFalse);
+      });
+
+      test(
+        'two promotions of one staged object at once: one does it',
+        () async {
+          final other = await fixture.open();
+          addTearDown(other.dispose);
+          final staged = await store.stageBytes(_bytes(10, 1));
+
+          final done = await Future.wait([
+            store.promote(staged.id, 'k'),
+            other.promote(staged.id, 'k'),
+          ]);
+
+          expect(done.where((d) => d), hasLength(1));
+          expect(await store.read('k'), _bytes(10, 1));
+        },
+      );
+    });
   });
 }

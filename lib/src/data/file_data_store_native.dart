@@ -10,6 +10,7 @@ import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
+import 'package:cellar/src/data/staged_object.dart';
 
 /// A [DataStore] over native files (`dart:io`): the key is the path under a base directory,
 /// and an object is **one file**, with no sidecar beside it, so a write is one flush and one
@@ -37,6 +38,10 @@ class FileDataStore with DisposeGuard implements DataStore {
 
   /// Marks a Windows delete-while-open leftover.
   static const String tombstoneSuffix = WindowsFileSystemOs.tombstoneSuffix;
+
+  /// The folder, inside the base directory, that staged objects wait in. A segment of a key
+  /// cannot begin with a dot, so no key names it or anything in it.
+  static const String stagedDirectory = '.cellar_staged';
 
   @override
   String get disposeLabel => 'FileDataStore';
@@ -234,6 +239,8 @@ class FileDataStore with DisposeGuard implements DataStore {
       final root = Directory(_baseDir);
       if (await root.exists()) {
         await for (final entity in root.list(followLinks: false)) {
+          // What is staged is not an object: it is its caller's, not this prefix's.
+          if (_keyForm(entity.path).endsWith('/$stagedDirectory')) continue;
           await _deleteEntity(entity);
         }
       }
@@ -295,7 +302,9 @@ class FileDataStore with DisposeGuard implements DataStore {
   String _keyForm(String path) => path.replaceAll('\\', '/');
 
   bool _isObject(String path) =>
-      !path.contains(tombstoneSuffix) && !path.contains(writeTempSuffix);
+      !path.contains(tombstoneSuffix) &&
+      !path.contains(writeTempSuffix) &&
+      !path.contains('/$stagedDirectory/');
 
   @override
   Future<List<DataEntry>> list(String prefix) async {
@@ -337,6 +346,182 @@ class FileDataStore with DisposeGuard implements DataStore {
       }
     }
     return entries;
+  }
+
+  // ── A write in two steps ──
+
+  static final RegExp _stagedId = RegExp(r'^[0-9]+-[0-9a-f]+$');
+
+  Directory get _stagedDir => Directory('$_baseDir/$stagedDirectory');
+
+  /// The file of the staged object [id]. The id is checked so that it cannot name anything
+  /// outside the staged folder.
+  File _stagedFile(String id) {
+    if (!_stagedId.hasMatch(id)) {
+      throw ArgumentError.value(id, 'id', 'is not the id of a staged object');
+    }
+    return File('${_stagedDir.path}/$id');
+  }
+
+  /// A fresh file in the staged folder: the microsecond it was made, and a random token so
+  /// that two made in one microsecond, or in two isolates, never share a file.
+  Future<(String, File)> _newStaged() async {
+    await _ensureBackupAttribute();
+    await _stagedDir.create(recursive: true);
+    final token = [
+      for (var i = 0; i < 4; i++)
+        _random.nextInt(0x100000000).toRadixString(16),
+    ].join();
+    final id = '${DateTime.now().toUtc().microsecondsSinceEpoch}-$token';
+    return (id, _stagedFile(id));
+  }
+
+  Future<StagedObject> _staged(String id, File file) async {
+    final stat = await file.stat();
+    return StagedObject(
+      id: id,
+      size: stat.size,
+      modified: stat.modified.toUtc(),
+    );
+  }
+
+  @override
+  Future<StagedObject> stage(
+    Stream<List<int>> bytes, {
+    void Function(int written)? onProgress,
+  }) async {
+    checkNotDisposed();
+    final (id, file) = await _newStaged();
+    try {
+      final sink = file.openWrite();
+      var written = 0;
+      try {
+        await for (final chunk in bytes) {
+          sink.add(chunk);
+          written += chunk.length;
+          onProgress?.call(written);
+        }
+        await sink.close();
+      } catch (_) {
+        try {
+          await sink.close();
+        } on FileSystemException {
+          // The sink may already be broken; deleting the file is what matters.
+        }
+        rethrow;
+      }
+      await _flushToDisk(file);
+    } catch (_) {
+      await _discardTemp(file);
+      rethrow;
+    }
+    return _staged(id, file);
+  }
+
+  @override
+  Future<StagedObject> stageBytes(Uint8List bytes) async {
+    checkNotDisposed();
+    final (id, file) = await _newStaged();
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+    } catch (_) {
+      await _discardTemp(file);
+      rethrow;
+    }
+    return _staged(id, file);
+  }
+
+  @override
+  Future<StagedObject> stageFile(String path, {bool move = false}) async {
+    checkNotDisposed();
+    final source = File(path);
+    if ((await source.stat()).type != FileSystemEntityType.file) {
+      throw FileNotFoundError(path);
+    }
+    final (id, file) = await _newStaged();
+    if (move) {
+      try {
+        // Same volume: the file itself becomes the staged object, no bytes are copied.
+        await _os.renameOver(source, file.path);
+        return _staged(id, file);
+      } on FileSystemException {
+        // Refused (another volume): the source is intact, so fall through to a copy.
+      }
+    }
+    try {
+      await source.copy(file.path);
+      await _flushToDisk(file);
+    } catch (_) {
+      await _discardTemp(file);
+      rethrow;
+    }
+    // The source goes only now that the copy is whole.
+    if (move) await _os.deleteFile(source);
+    return _staged(id, file);
+  }
+
+  @override
+  Future<bool> promote(String id, String key) async {
+    checkNotDisposed();
+    final staged = _stagedFile(id);
+    final dest = _file(key);
+    if (!await staged.exists()) return false;
+    await dest.parent.create(recursive: true);
+    try {
+      // Atomic: the key holds the previous object or the whole new one.
+      await _os.renameOver(staged, dest.path);
+    } on FileSystemException {
+      // Another promotion of the same object got there first: that is a promotion done.
+      if (!await staged.exists()) return false;
+      rethrow;
+    }
+    return true;
+  }
+
+  @override
+  Future<void> discardStaged(String id) async {
+    checkNotDisposed();
+    await _os.deleteFile(_stagedFile(id));
+  }
+
+  @override
+  Future<void> returnStaged(String id, String path) async {
+    checkNotDisposed();
+    final staged = _stagedFile(id);
+    if (!await staged.exists()) throw FileNotFoundError(id);
+    try {
+      await _os.renameOver(staged, path);
+    } on FileSystemException {
+      // Another volume: copy it out, and let go of the staged one only when that is whole.
+      await staged.copy(path);
+      await _os.deleteFile(staged);
+    }
+  }
+
+  @override
+  Future<bool> isStaged(String id) {
+    checkNotDisposed();
+    return _stagedFile(id).exists();
+  }
+
+  @override
+  Future<List<StagedObject>> listStaged() async {
+    checkNotDisposed();
+    final dir = _stagedDir;
+    if (!await dir.exists()) return [];
+    final staged = <StagedObject>[];
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final id = _keyForm(entity.path).split('/').last;
+      if (!_stagedId.hasMatch(id)) continue;
+      final stat = await entity.stat();
+      // One promoted or discarded between the walk and the stat is simply not there.
+      if (stat.type != FileSystemEntityType.file) continue;
+      staged.add(
+        StagedObject(id: id, size: stat.size, modified: stat.modified.toUtc()),
+      );
+    }
+    return staged;
   }
 
   // ── Import ──

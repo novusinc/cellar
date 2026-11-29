@@ -206,6 +206,107 @@ void main() {
     });
   });
 
+  group('a write in two steps, with files', () {
+    late File source;
+
+    setUp(() async {
+      source = File('${tempDir.path}/picked.bin')
+        ..writeAsBytesSync(bytes(500, 7));
+    });
+
+    test('a staged object waits in its own folder inside the root', () async {
+      final staged = await store.stageBytes(bytes(10, 1));
+
+      expect(
+        File(
+          '${tempDir.path}/root/${FileDataStore.stagedDirectory}/${staged.id}',
+        ).existsSync(),
+        isTrue,
+      );
+      expect(await store.list(''), isEmpty);
+    });
+
+    test('a promotion is one rename: no bytes are copied', () async {
+      final staged = await store.stageBytes(bytes(10, 1));
+      os.renamed.clear();
+
+      await store.promote(staged.id, 'a/k');
+
+      expect(os.renamed, hasLength(1));
+      expect(await store.read('a/k'), bytes(10, 1));
+    });
+
+    test(
+      'a promotion that dies leaves the staged object, and the key as it was',
+      () async {
+        await store.write('k', bytes(5, 1));
+        final staged = await store.stageBytes(bytes(10, 2));
+        os.crashOnNextRename = true;
+
+        await expectLater(
+          store.promote(staged.id, 'k'),
+          throwsA(isA<_Crash>()),
+        );
+
+        expect(await store.read('k'), bytes(5, 1));
+        expect(await store.isStaged(staged.id), isTrue);
+        // A store opened afterwards does what the dead one owed.
+        final next = FileDataStore('${tempDir.path}/root');
+        expect(await next.promote(staged.id, 'k'), isTrue);
+        expect(await next.read('k'), bytes(10, 2));
+      },
+    );
+
+    test('stageFile copies the file and leaves the source', () async {
+      final staged = await store.stageFile(source.path);
+
+      expect(source.existsSync(), isTrue);
+      expect(staged.size, 500);
+      await store.promote(staged.id, 'k');
+      expect(await store.read('k'), bytes(500, 7));
+    });
+
+    test(
+      'stageFile with move makes the file itself the staged object',
+      () async {
+        final staged = await store.stageFile(source.path, move: true);
+
+        expect(source.existsSync(), isFalse);
+        expect(os.renamed, contains(source.path));
+        await store.promote(staged.id, 'k');
+        expect(await store.read('k'), bytes(500, 7));
+      },
+    );
+
+    test('stageFile with move, when the rename is refused, copies and then '
+        'deletes the source', () async {
+      os.refuseRenameOf = source.path;
+
+      final staged = await store.stageFile(source.path, move: true);
+
+      expect(source.existsSync(), isFalse);
+      await store.promote(staged.id, 'k');
+      expect(await store.read('k'), bytes(500, 7));
+    });
+
+    test('stageFile of a path that is not a file is not found', () async {
+      await expectLater(
+        store.stageFile('${tempDir.path}/nope'),
+        throwsA(isA<FileNotFoundError>()),
+      );
+      expect(await store.listStaged(), isEmpty);
+    });
+
+    test('returnStaged puts a moved file back where it came from', () async {
+      final staged = await store.stageFile(source.path, move: true);
+
+      await store.returnStaged(staged.id, source.path);
+
+      expect(source.readAsBytesSync(), bytes(500, 7));
+      expect(await store.isStaged(staged.id), isFalse);
+    });
+  });
+
   group('materialize', () {
     test('a handle has no Blob: that is the web\'s', () async {
       await store.write('k', bytes(5, 1));

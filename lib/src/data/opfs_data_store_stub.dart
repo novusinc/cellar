@@ -4,6 +4,7 @@ import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
+import 'package:cellar/src/data/staged_object.dart';
 
 /// Stub for the web-only [OpfsDataStore] on platforms without `dart:js_interop`: the
 /// constructor throws. It mirrors the web class's surface so code that compiles for both
@@ -23,6 +24,9 @@ class OpfsDataStore with DisposeGuard implements DataStore {
   /// Mirrors the web constant.
   static const String writeTempSuffix = '.cellar_write.';
 
+  /// Mirrors the web constant.
+  static const String stagedDirectory = '.cellar_staged';
+
   @override
   String get disposeLabel => 'OpfsDataStore';
 
@@ -30,6 +34,34 @@ class OpfsDataStore with DisposeGuard implements DataStore {
 
   @override
   Future<void> write(String key, Uint8List bytes) async => _unsupported();
+
+  @override
+  Future<StagedObject> stage(
+    Stream<List<int>> bytes, {
+    void Function(int written)? onProgress,
+  }) async => _unsupported();
+
+  @override
+  Future<StagedObject> stageBytes(Uint8List bytes) async => _unsupported();
+
+  @override
+  Future<StagedObject> stageFile(String path, {bool move = false}) async =>
+      _unsupported();
+
+  @override
+  Future<bool> promote(String id, String key) async => _unsupported();
+
+  @override
+  Future<void> discardStaged(String id) async => _unsupported();
+
+  @override
+  Future<void> returnStaged(String id, String path) async => _unsupported();
+
+  @override
+  Future<bool> isStaged(String id) async => _unsupported();
+
+  @override
+  Future<List<StagedObject>> listStaged() async => _unsupported();
 
   @override
   Future<void> writeStream(
