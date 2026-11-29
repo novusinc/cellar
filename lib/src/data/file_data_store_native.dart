@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
+import 'package:cellar/src/data/key_order.dart';
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/key_validation.dart';
@@ -532,6 +533,84 @@ class FileDataStore with DisposeGuard implements DataStore {
       );
     }
     return staged;
+  }
+
+  @override
+  Stream<DataEntry> listInOrder({String prefix = '', String? after}) async* {
+    checkNotDisposed();
+    validatePrefix(prefix);
+    final cut = prefix.lastIndexOf('/') + 1;
+    final start = Directory('$_baseDir/${prefix.substring(0, cut)}');
+    if (!await start.exists()) return;
+    yield* _walkInOrder(
+      start,
+      prefix.substring(0, cut),
+      prefix.substring(cut),
+      after,
+    );
+  }
+
+  /// The objects in [folder] and below it, whose keys begin with [path] and, in
+  /// [folder] itself, with [partial], in the order of the keys (see `key_order.dart`).
+  Stream<DataEntry> _walkInOrder(
+    Directory folder,
+    String path,
+    String partial,
+    String? after,
+  ) async* {
+    final entries = <KeyOrderEntry>[];
+    await for (final entity in folder.list(followLinks: false)) {
+      final full = _keyForm(entity.path);
+      final name = full.substring(full.lastIndexOf('/') + 1);
+      // A name that begins with a dot is never a key (staged objects, and the like).
+      if (name.startsWith('.') || !name.startsWith(partial)) continue;
+      if (entity is Directory) {
+        entries.add(KeyOrderEntry(name, isFolder: true));
+      } else if (entity is File && _isObject(name)) {
+        entries.add(KeyOrderEntry(name, isFolder: false));
+      }
+    }
+    entries.sort(KeyOrderEntry.compare);
+    // The files between two folders are looked at together, a few at once, and handed
+    // out in order.
+    final run = <String>[];
+    Stream<DataEntry> files() async* {
+      final keys = List.of(run);
+      run.clear();
+      for (var i = 0; i < keys.length; i += _listConcurrency) {
+        final batch = keys.skip(i).take(_listConcurrency).toList();
+        final stats = await Future.wait([
+          for (final key in batch) File('$_baseDir/$key').stat(),
+        ]);
+        for (var n = 0; n < batch.length; n++) {
+          // A file deleted between the walk and the stat is simply not there.
+          if (stats[n].type != FileSystemEntityType.file) continue;
+          yield DataEntry(
+            key: batch[n],
+            size: stats[n].size,
+            modified: stats[n].modified.toUtc(),
+          );
+        }
+      }
+    }
+
+    for (final entry in entries) {
+      if (entry.isFolder) {
+        final folderKey = '$path${entry.name}/';
+        if (!folderHasKeysAfter(folderKey, after)) continue;
+        yield* files();
+        yield* _walkInOrder(
+          Directory('${folder.path}/${entry.name}'),
+          folderKey,
+          '',
+          afterWithin(folderKey, after),
+        );
+      } else {
+        final key = '$path${entry.name}';
+        if (after == null || key.compareTo(after) > 0) run.add(key);
+      }
+    }
+    yield* files();
   }
 
   // ── Import ──

@@ -7,6 +7,7 @@ import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/data/key_order.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
 import 'package:cellar/src/data/staged_object.dart';
@@ -620,6 +621,80 @@ class OpfsDataStore with DisposeGuard implements DataStore {
       }
     }
     return entries;
+  }
+
+  @override
+  Stream<DataEntry> listInOrder({String prefix = '', String? after}) async* {
+    checkNotDisposed();
+    validatePrefix(prefix);
+    final (parent, partial) = await _parentOf(prefix);
+    if (parent == null) return;
+    final base = prefix.substring(0, prefix.lastIndexOf('/') + 1);
+    yield* _walkInOrder(parent, base, partial, after);
+  }
+
+  /// The objects in [directory] and below it, whose keys begin with [path] and, in
+  /// [directory] itself, with [partial], in the order of the keys (see
+  /// `key_order.dart`).
+  Stream<DataEntry> _walkInOrder(
+    web.FileSystemDirectoryHandle directory,
+    String path,
+    String partial,
+    String? after,
+  ) async* {
+    final handles = <String, web.FileSystemHandle>{};
+    final entries = <KeyOrderEntry>[];
+    for (final entry in await _entries(directory)) {
+      // A name that begins with a dot is never a key (staged objects, and the like).
+      final name = entry.name;
+      if (name.startsWith('.') || !name.startsWith(partial)) continue;
+      if (!entry.isDirectory && entry.name.contains(writeTempSuffix)) continue;
+      entries.add(KeyOrderEntry(entry.name, isFolder: entry.isDirectory));
+      handles[entry.name] = entry.handle;
+    }
+    entries.sort(KeyOrderEntry.compare);
+    // The files between two folders are opened together, a few at once, and handed out
+    // in order.
+    final run = <(String, web.FileSystemFileHandle)>[];
+    Stream<DataEntry> files() async* {
+      final found = List.of(run);
+      run.clear();
+      for (var i = 0; i < found.length; i += _listConcurrency) {
+        final batch = found.skip(i).take(_listConcurrency).toList();
+        final opened = await Future.wait([
+          for (final (_, handle) in batch)
+            handle.getFile().toDart.then<web.File?>(
+              (file) => file,
+              // A file deleted between the walk and the open is simply not there.
+              onError: (Object e) => _isMissing(e) ? null : throw e,
+            ),
+        ]);
+        for (var n = 0; n < batch.length; n++) {
+          final file = opened[n];
+          if (file != null) yield _entry(batch[n].$1, file);
+        }
+      }
+    }
+
+    for (final entry in entries) {
+      if (entry.isFolder) {
+        final folderKey = '$path${entry.name}/';
+        if (!folderHasKeysAfter(folderKey, after)) continue;
+        yield* files();
+        yield* _walkInOrder(
+          handles[entry.name]! as web.FileSystemDirectoryHandle,
+          folderKey,
+          '',
+          afterWithin(folderKey, after),
+        );
+      } else {
+        final key = '$path${entry.name}';
+        if (after == null || key.compareTo(after) > 0) {
+          run.add((key, handles[entry.name]! as web.FileSystemFileHandle));
+        }
+      }
+    }
+    yield* files();
   }
 
   /// What [directory] holds directly: each entry's name, kind and handle.
