@@ -63,7 +63,7 @@ class FileDataStore with DisposeGuard implements DataStore {
     _osBackupApplied = true;
     if (_osBackup) return;
     try {
-      await Directory(_baseDir).create(recursive: true);
+      await _os.createFolder(_baseDir);
       await _os.excludeFromBackup(_baseDir);
     } catch (_) {
       // Best-effort: a write is never failed because the flag could not be set.
@@ -100,7 +100,7 @@ class FileDataStore with DisposeGuard implements DataStore {
   ) async {
     final dest = _file(key);
     await _ensureBackupAttribute();
-    await dest.parent.create(recursive: true);
+    await _os.createFolder(dest.parent.path);
     final temp = File(_writeTempPath(dest.path));
     try {
       await fill(temp);
@@ -367,7 +367,7 @@ class FileDataStore with DisposeGuard implements DataStore {
   /// that two made in one microsecond, or in two isolates, never share a file.
   Future<(String, File)> _newStaged() async {
     await _ensureBackupAttribute();
-    await _stagedDir.create(recursive: true);
+    await _os.createFolder(_stagedDir.path);
     final token = [
       for (var i = 0; i < 4; i++)
         _random.nextInt(0x100000000).toRadixString(16),
@@ -375,6 +375,10 @@ class FileDataStore with DisposeGuard implements DataStore {
     final id = '${DateTime.now().toUtc().microsecondsSinceEpoch}-$token';
     return (id, _stagedFile(id));
   }
+
+  /// Flushes the staged folder, so that a staged object's name is on the disk before a
+  /// record anywhere names it.
+  Future<void> _syncStaged() => _os.syncFolder(_stagedDir.path);
 
   Future<StagedObject> _staged(String id, File file) async {
     final stat = await file.stat();
@@ -411,6 +415,7 @@ class FileDataStore with DisposeGuard implements DataStore {
         rethrow;
       }
       await _flushToDisk(file);
+      await _syncStaged();
     } catch (_) {
       await _discardTemp(file);
       rethrow;
@@ -424,6 +429,7 @@ class FileDataStore with DisposeGuard implements DataStore {
     final (id, file) = await _newStaged();
     try {
       await file.writeAsBytes(bytes, flush: true);
+      await _syncStaged();
     } catch (_) {
       await _discardTemp(file);
       rethrow;
@@ -451,6 +457,7 @@ class FileDataStore with DisposeGuard implements DataStore {
     try {
       await source.copy(file.path);
       await _flushToDisk(file);
+      await _syncStaged();
     } catch (_) {
       await _discardTemp(file);
       rethrow;
@@ -466,7 +473,7 @@ class FileDataStore with DisposeGuard implements DataStore {
     final staged = _stagedFile(id);
     final dest = _file(key);
     if (!await staged.exists()) return false;
-    await dest.parent.create(recursive: true);
+    await _os.createFolder(dest.parent.path);
     try {
       // Atomic: the key holds the previous object or the whole new one.
       await _os.renameOver(staged, dest.path);
@@ -492,8 +499,11 @@ class FileDataStore with DisposeGuard implements DataStore {
     try {
       await _os.renameOver(staged, path);
     } on FileSystemException {
-      // Another volume: copy it out, and let go of the staged one only when that is whole.
-      await staged.copy(path);
+      // Another volume: copy it out, and let go of the staged one only when that is whole
+      // and on the disk (it may be the only copy).
+      final copy = await staged.copy(path);
+      await _flushToDisk(copy);
+      await _os.syncFolder(copy.parent.path);
       await _os.deleteFile(staged);
     }
   }
@@ -542,7 +552,7 @@ class FileDataStore with DisposeGuard implements DataStore {
         'is the file already stored at "$key"',
       );
     }
-    await dest.parent.create(recursive: true);
+    await _os.createFolder(dest.parent.path);
     if (move) {
       try {
         // Same volume: the file itself becomes the object, no bytes are copied. The rename is

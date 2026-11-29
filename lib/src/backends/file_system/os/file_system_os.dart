@@ -11,6 +11,7 @@ library;
 
 import 'dart:io';
 
+import 'package:cellar/src/backends/file_system/os/folder_sync.dart' as folder;
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
@@ -30,8 +31,20 @@ abstract interface class FileSystemOs {
   Future<void> deleteFile(File file);
 
   /// Rename [from] onto [toPath], replacing any existing file — the
-  /// promote step of an atomic write.
+  /// promote step of an atomic write. Durable when it returns: the folder
+  /// of [toPath] is flushed ([syncFolder]), so the new name survives a power
+  /// cut.
   Future<void> renameOver(File from, String toPath);
+
+  /// Flush the folder at [path], so that its entries (a file created in it,
+  /// renamed into or out of it, a folder made in it) survive a power cut. A
+  /// file's own flush makes its bytes durable, not its name. Throws a
+  /// [FileSystemException] when the folder cannot be flushed.
+  Future<void> syncFolder(String path);
+
+  /// Create the folder at [path] and any missing above it, each new one
+  /// durable in its parent ([syncFolder]).
+  Future<void> createFolder(String path);
 
   /// Reap deferred-delete leftovers under [baseDir], if this OS produces
   /// any. Safe to call any time.
@@ -55,7 +68,31 @@ class DefaultFileSystemOs implements FileSystemOs {
   }
 
   @override
-  Future<void> renameOver(File from, String toPath) => from.rename(toPath); // POSIX rename replaces atomically.
+  Future<void> renameOver(File from, String toPath) async {
+    await from.rename(toPath); // POSIX rename replaces atomically.
+    await syncFolder(File(toPath).parent.path);
+  }
+
+  @override
+  Future<void> syncFolder(String path) async =>
+      folder.syncFolder(path, barrier: false);
+
+  @override
+  Future<void> createFolder(String path) async {
+    final target = Directory(path);
+    if (await target.exists()) return;
+    // The highest folder that is missing: everything from it down is new, and each new
+    // folder is an entry of its parent.
+    var top = target;
+    while (top.parent.path != top.path && !await top.parent.exists()) {
+      top = top.parent;
+    }
+    await target.create(recursive: true);
+    for (var made = target; ; made = made.parent) {
+      await syncFolder(made.parent.path);
+      if (made.path == top.path) break;
+    }
+  }
 
   @override
   Future<void> sweepTombstones(String baseDir) async {
