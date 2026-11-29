@@ -644,7 +644,15 @@ class OpfsDataStore with DisposeGuard implements DataStore {
   ) async* {
     final handles = <String, web.FileSystemHandle>{};
     final entries = <KeyOrderEntry>[];
-    for (final entry in await _entries(directory)) {
+    final List<_Entry> listed;
+    try {
+      listed = await _entries(directory);
+    } on Object catch (e) {
+      // Removed (its prefix deleted) after its parent was read: nothing is in it.
+      if (_isMissing(e)) return;
+      rethrow;
+    }
+    for (final entry in listed) {
       // A name that begins with a dot is never a key (staged objects, and the like).
       final name = entry.name;
       if (name.startsWith('.') || !name.startsWith(partial)) continue;

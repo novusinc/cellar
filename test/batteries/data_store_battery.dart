@@ -356,6 +356,19 @@ void runDataStoreBattery(String label, DataStoreFixture Function() create) {
         expect(await inOrder(prefix: 'a/', after: 'a/x'), ['a/y/z']);
       });
 
+      test(
+        'a folder removed while the listing walks is empty, not an error',
+        () async {
+          // The walk has read the root's names (b.c among them) when b.c/ goes.
+          final found = <String>[];
+          await for (final e in store.listInOrder()) {
+            found.add(e.key);
+            if (e.key == 'a0') await store.deletePrefix('b.c/');
+          }
+          expect(found, sorted(keys.where((k) => !k.startsWith('b.c/'))));
+        },
+      );
+
       test('a folder of many, in order', () async {
         final many = [
           for (var i = 0; i < 70; i++) 'many/k${(i * 37 % 70).toString()}',

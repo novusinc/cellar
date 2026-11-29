@@ -559,7 +559,14 @@ class FileDataStore with DisposeGuard implements DataStore {
     String? after,
   ) async* {
     final entries = <KeyOrderEntry>[];
-    await for (final entity in folder.list(followLinks: false)) {
+    final List<FileSystemEntity> listed;
+    try {
+      listed = await folder.list(followLinks: false).toList();
+    } on PathNotFoundException {
+      // Removed (its prefix deleted) after its parent was read: nothing is in it.
+      return;
+    }
+    for (final entity in listed) {
       final full = _keyForm(entity.path);
       final name = full.substring(full.lastIndexOf('/') + 1);
       // A name that begins with a dot is never a key (staged objects, and the like).
