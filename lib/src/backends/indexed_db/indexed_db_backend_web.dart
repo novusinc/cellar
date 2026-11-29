@@ -110,6 +110,7 @@ class IndexedDbBackend extends ChunkedBackend {
       release: () async {
         web.URL.revokeObjectURL(url);
       },
+      blob: blob,
     );
   }
 }

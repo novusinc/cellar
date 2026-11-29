@@ -28,6 +28,7 @@ class MaterializedFile {
     required this.localPath,
     required this.key,
     required Future<void> Function() release,
+    this.blob,
   }) : _release = release;
 
   /// The platform-local handle. A filesystem path on native, a Blob URL
@@ -36,6 +37,16 @@ class MaterializedFile {
 
   /// The storage key this handle was materialized from.
   final String key;
+
+  /// On the web, the browser's `Blob` (a `package:web` `Blob`, or the `File` that is one)
+  /// that [localPath] is an object URL of, for an API that takes the `Blob` itself and not
+  /// a URL: Firebase Storage's `putBlob`, a `File` for a form, a `Worker`. Null on native,
+  /// and null on the web for a handle that was not made from one (a decrypted copy).
+  ///
+  /// Typed `Object?` so that the core stays free of `package:web`; cast it where it is
+  /// used. It is the same object the URL was made from, and stays readable after
+  /// [release], which revokes the URL and nothing else.
+  final Object? blob;
 
   final Future<void> Function() _release;
 

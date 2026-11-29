@@ -291,6 +291,29 @@ void runOpfsDataStoreBattery() {
       });
 
       test(
+        'the handle carries the file as a Blob, with the stored bytes',
+        () async {
+          await store.write('k', _bytes(5000, 3));
+
+          final handle = await store.materialize('k');
+          addTearDown(handle.release);
+
+          final blob = handle.blob! as web.Blob;
+          expect(blob.size, 5000);
+          expect(
+            (await blob.arrayBuffer().toDart).toDart.asUint8List(),
+            _bytes(5000, 3),
+          );
+          await handle.release();
+          expect(
+            (await blob.arrayBuffer().toDart).toDart.asUint8List(),
+            _bytes(5000, 3),
+            reason: 'releasing revokes the URL and nothing else',
+          );
+        },
+      );
+
+      test(
         'release revokes the URL, and releasing again is harmless',
         () async {
           await store.write('k', _bytes(10, 3));

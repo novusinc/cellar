@@ -39,6 +39,30 @@ void runIndexedDbBlobBattery() {
       await handle.release();
     });
 
+    test(
+      'the handle carries the Blob itself, with the stored bytes and type',
+      () async {
+        final backend = IndexedDbBackend(dbName: 'cellar_blob_handle');
+        addTearDown(backend.dispose);
+        final data = Uint8List.fromList(
+          List<int>.generate(150 * 1024, (i) => (i * 7) & 0xFF),
+        );
+        await backend.write(
+          'media/clip',
+          data,
+          const WriteOptions(contentType: 'video/mp4'),
+        );
+
+        final handle = await backend.materialize('media/clip');
+        addTearDown(handle.release);
+
+        final blob = handle.blob! as web.Blob;
+        expect(blob.size, data.length);
+        expect(blob.type, 'video/mp4');
+        expect((await blob.arrayBuffer().toDart).toDart.asUint8List(), data);
+      },
+    );
+
     test('release revokes the Blob URL', () async {
       final backend = IndexedDbBackend(dbName: 'cellar_blob_revoke');
       addTearDown(backend.dispose);
