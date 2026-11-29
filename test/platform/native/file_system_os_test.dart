@@ -48,6 +48,25 @@ void main() {
     });
 
     test(
+      'Windows renameOver replaces in one rename when nothing holds the old file',
+      () async {
+        // Clearing the old file first is the fallback, not the way: a rename over it
+        // is atomic, and the replace is never seen half done.
+        final dir = await makeTempDir('os_seam_');
+        addTearDown(() => dir.delete(recursive: true));
+        final os = _CountingWindowsOs();
+        final from = File('${dir.path}/new')..writeAsBytesSync([2]);
+        final to = File('${dir.path}/old')..writeAsBytesSync([1]);
+
+        await os.renameOver(from, to.path);
+
+        expect(to.readAsBytesSync(), [2]);
+        expect(from.existsSync(), isFalse);
+        expect(os.deletes, 0);
+      },
+    );
+
+    test(
       'iOS exclusion round-trips through the CFURL resource layer',
       () async {
         final dir = await makeTempDir('os_seam_ios_');
@@ -107,4 +126,15 @@ void main() {
       expect(FileSystemOs.current(), isA<FileSystemOs>());
     });
   });
+}
+
+/// Counts the deletes the fallback of `renameOver` would make.
+class _CountingWindowsOs extends WindowsFileSystemOs {
+  int deletes = 0;
+
+  @override
+  Future<void> deleteFile(File file) {
+    deletes++;
+    return super.deleteFile(file);
+  }
 }

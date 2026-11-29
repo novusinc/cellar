@@ -44,9 +44,17 @@ class WindowsFileSystemOs extends DefaultFileSystemOs {
 
   @override
   Future<void> renameOver(File from, String toPath) async {
-    // Windows refuses rename-over-existing; clear the destination first.
-    await deleteFile(File(toPath));
-    await from.rename(toPath);
+    // dart:io's rename on Windows is MoveFileExW with MOVEFILE_REPLACE_EXISTING |
+    // MOVEFILE_WRITE_THROUGH (runtime/bin/file_win.cc): an atomic replace, on the disk
+    // when it returns. It fails when the old file is held open without
+    // FILE_SHARE_DELETE; only then is the old file cleared first, which is not atomic
+    // (for a moment there is no file at the path).
+    try {
+      await from.rename(toPath);
+    } on FileSystemException {
+      await deleteFile(File(toPath));
+      await from.rename(toPath);
+    }
   }
 
   @override
