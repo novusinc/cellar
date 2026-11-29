@@ -82,7 +82,9 @@ abstract interface class FileMetadataStore {
   Future<void> noteUse(String partition, String key, DateTime at);
 
   /// Brings the records of [partition] into line with its bytes: [dataListing] is every
-  /// object the partition's data store holds. A file with no record gets one (its key,
+  /// object the partition's data store holds, **in the order of the keys**, so that a
+  /// store can walk the files and its records together in one pass and take up, another
+  /// time, after the last key it dealt with. A file with no record gets one (its key,
   /// size and written time from the file, and the rest from the latest snapshot where
   /// there is one), and a record with no file is removed. Runs when the database is
   /// missing, reset or unreadable, and may be called at any time.
