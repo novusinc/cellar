@@ -558,24 +558,24 @@ class FileDataStore with DisposeGuard implements DataStore {
     String partial,
     String? after,
   ) async* {
+    // The folder's names only, as they are listed: not the listing's entities, each
+    // with its whole path, which a folder of 50,000 held for the length of the walk.
     final entries = <KeyOrderEntry>[];
-    final List<FileSystemEntity> listed;
     try {
-      listed = await folder.list(followLinks: false).toList();
+      await for (final entity in folder.list(followLinks: false)) {
+        final full = _keyForm(entity.path);
+        final name = full.substring(full.lastIndexOf('/') + 1);
+        // A name that begins with a dot is never a key (staged objects, and the like).
+        if (name.startsWith('.') || !name.startsWith(partial)) continue;
+        if (entity is Directory) {
+          entries.add(KeyOrderEntry(name, isFolder: true));
+        } else if (entity is File && _isObject(name)) {
+          entries.add(KeyOrderEntry(name, isFolder: false));
+        }
+      }
     } on PathNotFoundException {
       // Removed (its prefix deleted) after its parent was read: nothing is in it.
       return;
-    }
-    for (final entity in listed) {
-      final full = _keyForm(entity.path);
-      final name = full.substring(full.lastIndexOf('/') + 1);
-      // A name that begins with a dot is never a key (staged objects, and the like).
-      if (name.startsWith('.') || !name.startsWith(partial)) continue;
-      if (entity is Directory) {
-        entries.add(KeyOrderEntry(name, isFolder: true));
-      } else if (entity is File && _isObject(name)) {
-        entries.add(KeyOrderEntry(name, isFolder: false));
-      }
     }
     entries.sort(KeyOrderEntry.compare);
     // The files between two folders are looked at together, a few at once, and handed

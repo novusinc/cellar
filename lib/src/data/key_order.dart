@@ -19,12 +19,27 @@ class KeyOrderEntry {
   /// Whether it is a folder (its keys begin with its name and a slash).
   final bool isFolder;
 
-  /// What it sorts as.
-  String get _order => isFolder ? '$name/' : name;
+  /// The code unit at [i] of what it sorts as (its name, and a slash for a folder), or
+  /// -1 past the end.
+  int _unitAt(int i) => i < name.length
+      ? name.codeUnitAt(i)
+      : (i == name.length && isFolder ? 0x2f : -1);
 
-  /// The order of two entries of one folder.
-  static int compare(KeyOrderEntry a, KeyOrderEntry b) =>
-      a._order.compareTo(b._order);
+  /// The length of what it sorts as.
+  int get _length => name.length + (isFolder ? 1 : 0);
+
+  /// The order of two entries of one folder: of their names, a folder's followed by a
+  /// slash, compared a code unit at a time as `String.compareTo` does. No string is
+  /// made for it: sorting a folder of 50,000 names compares about 800,000 times, and
+  /// making `'$name/'` at each comparison grew the process by tens of megabytes.
+  static int compare(KeyOrderEntry a, KeyOrderEntry b) {
+    final n = a._length < b._length ? a._length : b._length;
+    for (var i = 0; i < n; i++) {
+      final d = a._unitAt(i) - b._unitAt(i);
+      if (d != 0) return d;
+    }
+    return a._length - b._length;
+  }
 }
 
 /// Whether a folder whose keys all begin with [folderKey] (which ends in a slash) may
