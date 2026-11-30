@@ -68,7 +68,7 @@ export 'src/backends/in_memory/in_memory_backend.dart' show InMemoryBackend;
 // What a backend offers when it knows what it holds without listing it, and the
 // database interface a store of that kind implements.
 export 'src/metadata/file_metadata_store.dart' show FileMetadataStore;
-export 'src/metadata/rebuild_report.dart' show RebuildReport;
+export 'src/metadata/repair_report.dart' show RepairReport;
 export 'src/metadata/usage_source.dart'
     show UsageGrowthListener, UsageSource, usageSourceOf;
 

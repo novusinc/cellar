@@ -1,9 +1,9 @@
-/// What `FileMetadataStore.rebuild` did.
-class RebuildReport {
-  /// A report of a rebuild that kept [kept] records, added [added] for files that had
+/// What `FileMetadataStore.repair` did.
+class RepairReport {
+  /// A report of a repair that kept [kept] records, added [added] for files that had
   /// none and dropped [dropped] whose file was gone, restoring [restored] of the
   /// records it wrote from a snapshot.
-  const RebuildReport({
+  const RepairReport({
     this.kept = 0,
     this.added = 0,
     this.dropped = 0,
@@ -26,7 +26,7 @@ class RebuildReport {
 
   @override
   bool operator ==(Object other) =>
-      other is RebuildReport &&
+      other is RepairReport &&
       other.kept == kept &&
       other.added == added &&
       other.dropped == dropped &&
@@ -37,6 +37,6 @@ class RebuildReport {
 
   @override
   String toString() =>
-      'RebuildReport(kept: $kept, added: $added, dropped: $dropped, '
+      'RepairReport(kept: $kept, added: $added, dropped: $dropped, '
       'restored: $restored)';
 }
