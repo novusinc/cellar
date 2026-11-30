@@ -18,7 +18,7 @@ import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
-import 'package:cellar/src/backends/file_system/os/folder_sync.dart' as folder;
+import 'package:cellar/src/backends/file_system/os/folder_flusher.dart';
 
 typedef _CFURLCreateC =
     Pointer<Void> Function(
@@ -115,8 +115,8 @@ class IosFileSystemOs extends DefaultFileSystemOs {
   /// With a barrier, as on macOS: an `fsync` on Apple platforms does not keep
   /// the drive from writing later data before earlier data.
   @override
-  Future<void> syncFolder(String path) async =>
-      folder.syncFolder(path, barrier: true);
+  Future<void> syncFolder(String path) =>
+      FolderFlusher.shared.flush(path, barrier: true);
 
   /// Run [body] with a CFURL for [directoryPath], releasing it after.
   /// Returns null (callers degrade to the safe backed-up state) when

@@ -11,7 +11,7 @@ library;
 
 import 'dart:io';
 
-import 'package:cellar/src/backends/file_system/os/folder_sync.dart' as folder;
+import 'package:cellar/src/backends/file_system/os/folder_flusher.dart';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
@@ -73,9 +73,11 @@ class DefaultFileSystemOs implements FileSystemOs {
     await syncFolder(File(toPath).parent.path);
   }
 
+  /// On a helper isolate, shared with the writes that ask for the same folder at the
+  /// same moment ([FolderFlusher]).
   @override
-  Future<void> syncFolder(String path) async =>
-      folder.syncFolder(path, barrier: false);
+  Future<void> syncFolder(String path) =>
+      FolderFlusher.shared.flush(path, barrier: false);
 
   @override
   Future<void> createFolder(String path) async {
