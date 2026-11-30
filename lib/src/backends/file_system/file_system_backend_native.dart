@@ -95,7 +95,7 @@ class FileSystemBackend
     if (_osBackup) return;
 
     try {
-      await Directory(_baseDir).create(recursive: true);
+      await _os.createFolder(_baseDir);
       await _os.excludeFromBackup(_baseDir);
     } catch (_) {
       // Best-effort: never fail a write because the backup flag couldn't
@@ -256,7 +256,7 @@ class FileSystemBackend
     checkNotDisposed();
     await _ensureBackupAttribute();
     final file = _file(key);
-    await file.parent.create(recursive: true);
+    await _os.createFolder(file.parent.path);
 
     // Atomic write: stream into a sibling temp, promote by rename only
     // after the source completes. A stream that errors (or a crash) must
@@ -298,7 +298,7 @@ class FileSystemBackend
     checkNotDisposed();
     await _ensureBackupAttribute();
     final file = _file(key);
-    await file.parent.create(recursive: true);
+    await _os.createFolder(file.parent.path);
     await _commit(
       key,
       (temp) => temp.writeAsBytes(bytes, flush: true),
@@ -485,7 +485,7 @@ class FileSystemBackend
   Future<void> copy(String sourceKey, String destKey) async {
     checkNotDisposed();
     final dest = _file(destKey);
-    await dest.parent.create(recursive: true);
+    await _os.createFolder(dest.parent.path);
     // The destination gets the source's content type and metadata, and nothing
     // of its own previous object's (a source with none clears the key's).
     final source = await _readMeta(sourceKey, await _file(sourceKey).stat());
@@ -553,7 +553,7 @@ class FileSystemBackend
     Map<String, String> metadata,
   ) async {
     final dest = _file(destKey);
-    await dest.parent.create(recursive: true);
+    await _os.createFolder(dest.parent.path);
     File? tempMeta;
     if (_hasMetadata(contentType, metadata)) {
       tempMeta = File(_writeTempPath(_metaFile(destKey).path));
@@ -623,7 +623,7 @@ class FileSystemBackend
         // source is intact, since a refused rename moves nothing.
       }
     }
-    await dest.parent.create(recursive: true);
+    await _os.createFolder(dest.parent.path);
     await _commit(
       key,
       (temp) async {
@@ -719,7 +719,7 @@ class FileSystemBackend
     Map<String, String> metadata,
     FileStat body,
   ) async {
-    await file.parent.create(recursive: true);
+    await _os.createFolder(file.parent.path);
     await file.writeAsString(
       jsonEncode({
         'contentType': contentType,

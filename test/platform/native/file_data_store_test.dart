@@ -52,6 +52,43 @@ void main() {
     });
   });
 
+  group('what a write puts down survives a power cut', () {
+    test(
+      'a staged object is in a flushed folder before it is handed out, and a promotion '
+      'flushes the folders it made and renamed into',
+      () async {
+        final dir = await makeTempDir('fds_sync_');
+        addTearDown(() => dir.delete(recursive: true));
+        final os = _RecordingOs();
+        final store = FileDataStore(dir.path, os: os);
+        addTearDown(store.dispose);
+        final staged = await store.stageBytes(Uint8List.fromList([1, 2]));
+        expect(os.synced.last, endsWith('.cellar_staged'));
+        os.synced.clear();
+        await store.promote(staged.id, 'x/y/k');
+        expect(os.synced, [
+          // The two folders it made (x, then x/y), each in its parent.
+          '${dir.path}/x',
+          dir.path,
+          // The rename into the key's folder.
+          '${dir.path}/x/y',
+        ]);
+      },
+    );
+
+    test('a write flushes the folder it renames into', () async {
+      final dir = await makeTempDir('fds_sync_');
+      addTearDown(() => dir.delete(recursive: true));
+      final os = _RecordingOs();
+      final store = FileDataStore(dir.path, os: os);
+      addTearDown(store.dispose);
+      await store.write('k', Uint8List.fromList([1]));
+      os.synced.clear();
+      await store.write('k', Uint8List.fromList([2]));
+      expect(os.synced, [dir.path]);
+    });
+  });
+
   group('a write is atomic', () {
     test('a process that dies before the promote keeps the previous object; '
         'what it left is not an object', () async {
@@ -407,5 +444,16 @@ class _FaultyOs extends DefaultFileSystemOs {
     // A dead process deletes nothing; the test reads the wreckage.
     if (dead && file.path.contains(FileDataStore.writeTempSuffix)) return;
     await super.deleteFile(file);
+  }
+}
+
+/// The default seam, recording the folders it flushes.
+class _RecordingOs extends DefaultFileSystemOs {
+  final List<String> synced = [];
+
+  @override
+  Future<void> syncFolder(String path) async {
+    synced.add(path);
+    await super.syncFolder(path);
   }
 }

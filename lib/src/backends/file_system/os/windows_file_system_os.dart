@@ -10,6 +10,12 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 
 /// See library doc — the delete/rename overrides.
 class WindowsFileSystemOs extends DefaultFileSystemOs {
+  /// Nothing: Windows has no flush of a folder, and needs none for a rename,
+  /// which `dart:io` makes with `MOVEFILE_WRITE_THROUGH` (on the disk when it
+  /// returns); NTFS journals the creation of a file or a folder.
+  @override
+  Future<void> syncFolder(String path) async {}
+
   /// Marker injected into a tombstoned file's name, followed by a
   /// microsecond timestamp so leftovers never collide with each other.
   /// Key validation rejects segments starting with `.`, so tombstones

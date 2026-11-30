@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:test/test.dart';
 
@@ -120,6 +121,59 @@ void main() {
           : false,
     );
 
+    group('a folder flushed, so that what is in it survives a power cut', () {
+      test(
+        'syncFolder flushes a folder that exists, and refuses one that does not',
+        () async {
+          final dir = await makeTempDir('os_sync_');
+          addTearDown(() => dir.delete(recursive: true));
+          final os = FileSystemOs.current();
+          await os.syncFolder(dir.path);
+          await expectLater(
+            os.syncFolder('${dir.path}/missing'),
+            throwsA(isA<FileSystemException>()),
+          );
+        },
+        skip: Platform.isWindows ? 'Windows has no flush of a folder' : false,
+      );
+
+      test(
+        'with a barrier on macOS',
+        () async {
+          final dir = await makeTempDir('os_sync_');
+          addTearDown(() => dir.delete(recursive: true));
+          await MacosFileSystemOs().syncFolder(dir.path);
+        },
+        skip: !Platform.isMacOS ? 'F_BARRIERFSYNC needs an Apple host' : false,
+      );
+
+      test(
+        'createFolder makes each new folder durable in its parent',
+        () async {
+          final dir = await makeTempDir('os_sync_');
+          addTearDown(() => dir.delete(recursive: true));
+          final os = _RecordingOs();
+          await os.createFolder('${dir.path}/a/b/c');
+          expect(Directory('${dir.path}/a/b/c').existsSync(), isTrue);
+          expect(os.synced, ['${dir.path}/a/b', '${dir.path}/a', dir.path]);
+          os.synced.clear();
+          await os.createFolder('${dir.path}/a/b');
+          expect(os.synced, isEmpty, reason: 'nothing new');
+        },
+      );
+
+      test('renameOver flushes the folder it renames into', () async {
+        final dir = await makeTempDir('os_sync_');
+        addTearDown(() => dir.delete(recursive: true));
+        Directory('${dir.path}/to').createSync();
+        final os = _RecordingOs();
+        final from = File('${dir.path}/from')..writeAsBytesSync([1]);
+        await os.renameOver(from, '${dir.path}/to/k');
+        expect(File('${dir.path}/to/k').readAsBytesSync(), [1]);
+        expect(os.synced, ['${dir.path}/to']);
+      });
+    });
+
     test('current() returns the default on Linux-like fallthrough', () {
       // On the machine running this suite, current() must return SOME
       // implementation without throwing.
@@ -136,5 +190,16 @@ class _CountingWindowsOs extends WindowsFileSystemOs {
   Future<void> deleteFile(File file) {
     deletes++;
     return super.deleteFile(file);
+  }
+}
+
+/// The default seam, recording the folders it flushes.
+class _RecordingOs extends DefaultFileSystemOs {
+  final List<String> synced = [];
+
+  @override
+  Future<void> syncFolder(String path) async {
+    synced.add(path);
+    await super.syncFolder(path);
   }
 }
