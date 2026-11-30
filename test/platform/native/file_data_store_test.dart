@@ -160,6 +160,25 @@ void main() {
 
       expect((await store.list('other')).map((e) => e.key), ['other']);
     });
+
+    test(
+      'listInOrder lists no tombstone, no write temp, and nothing under a name that '
+      'begins with a dot',
+      () async {
+        await store.write('other', bytes(40, 1));
+        File(
+          '${tempDir.path}/root/other${FileDataStore.tombstoneSuffix}1',
+        ).writeAsBytesSync([1]);
+        File(
+          '${tempDir.path}/root/other${FileDataStore.writeTempSuffix}ab',
+        ).writeAsBytesSync([1]);
+        File('${tempDir.path}/root/.hidden/x')
+          ..createSync(recursive: true)
+          ..writeAsBytesSync([1]);
+
+        expect(await store.listInOrder().map((e) => e.key).toList(), ['other']);
+      },
+    );
   });
 
   group('delete', () {

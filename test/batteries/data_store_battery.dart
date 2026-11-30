@@ -279,6 +279,107 @@ void runDataStoreBattery(String label, DataStoreFixture Function() create) {
       );
     });
 
+    group('listInOrder', () {
+      // Names where the order of folders and the order of strings could disagree: a
+      // dot and a hyphen come before a slash, and a slash before a digit. (A name is a
+      // file or a folder, never both.)
+      const keys = [
+        'a-b',
+        'a.b',
+        'a/x',
+        'a/y/z',
+        'a0',
+        'b/c',
+        'b-c',
+        'b.c/d',
+        'c',
+      ];
+
+      setUp(() async {
+        for (final key in keys) {
+          await store.write(key, _bytes(key.length, 1));
+        }
+      });
+
+      Future<List<String>> inOrder({
+        String prefix = '',
+        String? after,
+      }) async => [
+        await for (final e in store.listInOrder(prefix: prefix, after: after))
+          e.key,
+      ];
+
+      List<String> sorted(Iterable<String> found) => found.toList()..sort();
+
+      test('lists every object in the order of the keys, with sizes', () async {
+        expect(await inOrder(), sorted(keys));
+        await for (final e in store.listInOrder()) {
+          expect(e.size, e.key.length);
+          expect(e.modified.isUtc, isTrue);
+        }
+      });
+
+      test('starts after a key, wherever it falls', () async {
+        // A key that is there, one that is a folder's name, one inside a folder, one
+        // between two, one before all and one after all.
+        for (final after in [
+          'a',
+          'a-b',
+          'a.b',
+          'a/',
+          'a/x',
+          'a/y',
+          'a/y/z',
+          'a0',
+          'a00',
+          'b',
+          'b.c',
+          '',
+          'zz',
+        ]) {
+          expect(
+            await inOrder(after: after),
+            sorted(keys.where((k) => k.compareTo(after) > 0)),
+            reason: 'after "$after"',
+          );
+        }
+      });
+
+      test('lists what list lists for a prefix, in order', () async {
+        for (final prefix in ['', 'a', 'a/', 'a/y/', 'b', 'b.c/', 'none/']) {
+          expect(
+            await inOrder(prefix: prefix),
+            sorted([for (final e in await store.list(prefix)) e.key]),
+            reason: 'prefix "$prefix"',
+          );
+        }
+        expect(await inOrder(prefix: 'a/', after: 'a/x'), ['a/y/z']);
+      });
+
+      test(
+        'a folder removed while the listing walks is empty, not an error',
+        () async {
+          // The walk has read the root's names (b.c among them) when b.c/ goes.
+          final found = <String>[];
+          await for (final e in store.listInOrder()) {
+            found.add(e.key);
+            if (e.key == 'a0') await store.deletePrefix('b.c/');
+          }
+          expect(found, sorted(keys.where((k) => !k.startsWith('b.c/'))));
+        },
+      );
+
+      test('a folder of many, in order', () async {
+        final many = [
+          for (var i = 0; i < 70; i++) 'many/k${(i * 37 % 70).toString()}',
+        ];
+        for (final key in many) {
+          await store.write(key, _bytes(1, 0));
+        }
+        expect(await inOrder(prefix: 'many/'), sorted(many));
+      });
+    });
+
     group('list', () {
       setUp(() async {
         await store.write('photos/a', _bytes(10, 1));

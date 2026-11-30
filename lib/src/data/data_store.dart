@@ -70,6 +70,15 @@ abstract interface class DataStore {
   /// object's bytes. What a crash left half-written is not listed.
   Future<List<DataEntry>> list(String prefix);
 
+  /// The same objects as [list], **in the order of the keys** (the order of strings,
+  /// which is a database's), and only those whose key comes after [after] when it is
+  /// given. It streams a folder at a time: a folder's names are read, sorted and walked,
+  /// and a folder below is read when it is reached, so what it holds is the names of the
+  /// folders on the way down, never the whole listing; and a folder whose keys all come
+  /// before [after] is not read at all. For a walk of the objects beside something kept
+  /// in the same order (a database's records), and one that takes up where it stopped.
+  Stream<DataEntry> listInOrder({String prefix = '', String? after});
+
   // ── A write in two steps ──
 
   /// Writes what [bytes] yields into the store as a staged object, which is not at any key:

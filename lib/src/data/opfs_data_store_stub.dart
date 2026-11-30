@@ -99,6 +99,10 @@ class OpfsDataStore with DisposeGuard implements DataStore {
   Future<List<DataEntry>> list(String prefix) async => _unsupported();
 
   @override
+  Stream<DataEntry> listInOrder({String prefix = '', String? after}) =>
+      _unsupported();
+
+  @override
   Future<void> importFile(String key, String path, {bool move = false}) async =>
       _unsupported();
 
