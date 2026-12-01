@@ -7,7 +7,6 @@ import 'package:cellar/src/core/object_info.dart';
 import 'package:cellar/src/core/storage_backend.dart';
 import 'package:cellar/src/core/write_options.dart';
 import 'package:cellar/src/decorators/encrypted/encrypted_backend.dart';
-import 'package:cellar/src/decorators/ledger/ledger_backend.dart';
 import 'package:cellar/src/metadata/usage_source.dart';
 import 'package:cellar/src/cellar/cellar_encryption.dart';
 import 'package:cellar/src/cellar/storage_roots.dart';
@@ -281,18 +280,21 @@ class Cellar {
           encryptByDefault: enc.encryptByDefault,
         );
       }
-      // A partition that keeps its cap as it is written to needs the tally of what it
-      // holds. One already in the stack (the application placed it where it sees every
-      // change) is the one used; otherwise the cellar puts its own on top.
-      var usage = usageSourceOf(backend);
-      if (usage == null && _wantsLedger(cfg.lifecycle)) {
-        final wrapped = LedgerBackend(
-          backend,
-          onError: (key, error) =>
-              onEvictionError?.call(partitionName, key, error),
+      // A partition that keeps its cap as it is written to needs to know what it holds
+      // without listing it: a source of that in its stack (`UsageSource`) says so, and
+      // the cellar adds none of its own. The cellar's own encryption layer is not a
+      // `ForwardingBackend`, so the walk down the stack stops at it; it keeps the keys and
+      // one object to an object, so a source beneath it still says what is held (in the
+      // bytes that are stored), and is looked for there too.
+      final usage =
+          usageSourceOf(backend) ?? (enc == null ? null : usageSourceOf(raw));
+      if (usage == null && _wantsEnforceOnWrite(cfg.lifecycle)) {
+        throw StateError(
+          'Partition "$partitionName" has Lifecycle.enforceOnWrite and a maxBytes, '
+          'which need a UsageSource in its stack (see usageSourceOf), and none '
+          'is there. Build the stack with Cellar.withBackends over a backend that is '
+          'one, or leave enforceOnWrite off and let the timer keep the cap.',
         );
-        backend = wrapped;
-        usage = wrapped;
       }
       scopes[partitionName] = StorageScope(backend, keyPrefix: keyPrefix);
 
@@ -759,9 +761,9 @@ class Cellar {
     return scope;
   }
 
-  /// Whether a partition with this [lifecycle] needs a usage ledger: it enforces a
+  /// Whether a partition with this [lifecycle] needs a [UsageSource]: it enforces a
   /// cap of its own on write.
-  bool _wantsLedger(Lifecycle? lifecycle) =>
+  bool _wantsEnforceOnWrite(Lifecycle? lifecycle) =>
       lifecycle != null &&
       lifecycle.enforceOnWrite &&
       lifecycle.maxBytes != null;

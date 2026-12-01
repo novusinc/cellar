@@ -122,17 +122,22 @@ class Lifecycle {
   /// fires. Off by default: eviction then happens on the timer alone, as it always has,
   /// and a partition can sit over its cap for up to [runInterval].
   ///
-  /// On, the cellar keeps a `UsageLedger` of the partition (its objects and their
-  /// total size, in memory, built from one listing at open and kept current by every
-  /// write and delete through the cellar). A write that takes the partition over its
-  /// cap starts an eviction pass at once, in the background, in [evictionPolicy]
-  /// order and through [canEvict] and [evictionGuard] as the timer's pass does. The
-  /// write does not wait for it, and a write that leaves the partition under its cap
-  /// costs one read of the object it wrote and no listing. Passes of one partition
-  /// never overlap: writes that arrive during one are covered by one more pass.
+  /// On, the partition's stack must hold a `UsageSource` (a backend that knows what it
+  /// holds without listing it, such as one that keeps its records in a database; see
+  /// `usageSourceOf`): the cellar adds none of its own, and refuses to open a
+  /// partition that asks for this and has none. The lookup walks down the layers that
+  /// are `ForwardingBackend`s, and past the cellar's own encryption; a decorator of
+  /// yours that is not one (a `ChunkedBackend` changes what an object is, so a source
+  /// beneath it would count chunks) hides a source beneath it. A write that takes the partition
+  /// over its cap starts an eviction pass at once, in the background, from what the
+  /// source knows, in [evictionPolicy] order and through [canEvict] and
+  /// [evictionGuard] as the timer's pass does. The write does not wait for it, and a
+  /// write that leaves the partition under its cap costs no listing. Passes of one
+  /// partition never overlap: writes that arrive during one are covered by one more
+  /// pass.
   ///
-  /// The timer still runs: it expires what is past [maxAge], and its listing corrects
-  /// the ledger for anything that changed behind the cellar's back. Use
+  /// The timer still runs: it expires what is past [maxAge], and it brings the source
+  /// up to date for anything that changed behind the cellar's back. Use
   /// `Cellar.settle` to wait for the passes writes started. Has no effect without
   /// [maxBytes].
   final bool enforceOnWrite;

@@ -63,7 +63,6 @@ export 'src/cellar/storage_roots.dart';
 export 'src/backends/file_system/file_system_backend.dart'
     show FileSystemBackend;
 export 'src/backends/indexed_db/indexed_db_backend.dart' show IndexedDbBackend;
-export 'src/backends/in_memory/in_memory_backend.dart' show InMemoryBackend;
 
 // What a backend offers when it knows what it holds without listing it, and the
 // database interface a store of that kind implements.
@@ -94,10 +93,6 @@ export 'src/decorators/access/access_tracking_backend.dart'
 export 'src/decorators/forwarding/forwarding_backend.dart'
     show ForwardingBackend;
 export 'src/decorators/hooks/hooked_backend.dart' show HookedBackend;
-export 'src/decorators/ledger/ledger_backend.dart'
-    show LedgerBackend, usageLedgerOf;
-export 'src/decorators/ledger/usage_ledger.dart'
-    show LedgerGrowthListener, UsageLedger;
 export 'src/decorators/hooks/storage_hooks.dart'
     show
         AfterDeleteHook,

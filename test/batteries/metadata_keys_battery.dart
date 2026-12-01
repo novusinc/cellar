@@ -12,6 +12,7 @@ import 'package:test/test.dart';
 
 import '../fixtures/cellar_1_0_0_fixtures.dart';
 import '../harness/fake_encryptor.dart';
+import '../harness/in_memory_backend.dart';
 
 /// The plaintext of a fixture object, as the generator made it.
 Uint8List _plain(int size, int seed) =>

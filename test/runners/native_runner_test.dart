@@ -15,7 +15,6 @@ import '../batteries/encrypted_battery.dart';
 import '../batteries/eviction_battery.dart';
 import '../batteries/forwarding_battery.dart';
 import '../batteries/hooks_battery.dart';
-import '../batteries/ledger_battery.dart';
 import '../batteries/metadata_keys_battery.dart';
 import '../batteries/reserved_prefix_battery.dart';
 import '../batteries/scope_battery.dart';
@@ -23,6 +22,7 @@ import '../batteries/usage_source_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../batteries/verifying_battery.dart';
 import '../harness/fake_encryptor.dart';
+import '../harness/in_memory_backend.dart';
 
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:cellar_test/cellar_test.dart';
@@ -38,16 +38,6 @@ void main() {
     'ChunkedBackend over InMemory',
     create: () =>
         ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
-  );
-  runStorageBackendConformance(
-    'LedgerBackend over InMemory',
-    create: () => LedgerBackend(InMemoryBackend()),
-  );
-  runStorageBackendConformance(
-    'LedgerBackend over ChunkedBackend over InMemory',
-    create: () => LedgerBackend(
-      ChunkedBackend(backing: InMemoryBackend(), chunkSize: 64 * 1024),
-    ),
   );
   runStorageBackendConformance(
     'EncryptedBackend over InMemory',
@@ -67,7 +57,6 @@ void main() {
   runCellarBattery();
   runEvictionBattery();
   runFreeBytesBattery();
-  runLedgerBattery();
   runUsageSourceBattery();
   runMetadataKeysBattery();
   runReservedPrefixBattery();

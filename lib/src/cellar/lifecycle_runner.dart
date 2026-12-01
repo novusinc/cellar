@@ -204,10 +204,16 @@ class LifecycleRunner {
 
   // ── Eviction on write ───────────────────────────────────────────────────────
 
-  /// Brings [usage] up to date for [p], in the background: a ledger is loaded by it.
+  /// Brings [usage] up to date for [p], in the background: a source that has not been
+  /// loaded is loaded by it. Then asks what the partition holds: a partition that was
+  /// already over its cap when it opened is brought under it now, whether or not the
+  /// source tells of its own load as growth.
   Future<void> _load(_PartitionLifecycle p, UsageSource usage) async {
     try {
-      await usage.reconcile(p.scope.prefix(''));
+      final prefix = p.scope.prefix('');
+      await usage.reconcile(prefix);
+      final bytes = await usage.bytesUnder(prefix);
+      if (bytes != null) _onGrowth(p, bytes);
     } catch (e) {
       onEvictionError?.call(p.name, null, e);
     }

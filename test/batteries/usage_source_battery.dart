@@ -1,11 +1,11 @@
 /// `UsageSource`, `usageSourceOf`, the named `EvictionOrder` of a policy, and the
 /// lifecycle's use of a source — pure, runs on every platform.
 ///
-/// The lifecycle's use of a source is shown through two: the `LedgerBackend`, which
-/// ships, and a source written for these tests (`_Indexed`) that is not a ledger, so
-/// that nothing the runner does depends on how a source keeps its tally. cellar's core
-/// has no source that is a database; the package that has one runs its own lifecycle
-/// tests.
+/// The lifecycle's use of a source is shown through one written for these tests
+/// (`_Indexed`), so that nothing the runner does depends on how a source keeps its tally.
+/// cellar's core has no source of its own: the package that has one (a metadata
+/// database) runs its own tests of what a source must answer, and the lifecycle's use of
+/// it is held to the contract here.
 library;
 
 import 'dart:async';
@@ -14,6 +14,9 @@ import 'dart:typed_data';
 import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:test/test.dart';
+
+import '../harness/fake_encryptor.dart';
+import '../harness/in_memory_backend.dart';
 
 /// Counts the listings it is asked for: what a source exists to avoid.
 class _Counting extends ForwardingBackend {
@@ -28,9 +31,9 @@ class _Counting extends ForwardingBackend {
   }
 }
 
-/// A source that is not a ledger: it keeps nothing of its own, answers each question
-/// from the backend it wraps, and records what it was asked. [ready] false makes it
-/// answer "not yet".
+/// A source for these tests: it keeps nothing of its own, answers each question from
+/// the backend it wraps, and records what it was asked. [ready] false makes it answer
+/// "not yet".
 class _Indexed extends ForwardingBackend implements UsageSource {
   _Indexed(super.inner);
 
@@ -150,195 +153,23 @@ void runUsageSourceBattery() {
 
   group('usageSourceOf', () {
     test('finds a source down through decorators, and null when none', () {
-      final ledger = LedgerBackend(InMemoryBackend());
-      final stack = _Counting(_Counting(ledger));
+      final source = _Indexed(InMemoryBackend());
+      final stack = _Counting(_Counting(source));
 
-      expect(usageSourceOf(stack), same(ledger));
+      expect(usageSourceOf(stack), same(source));
       expect(usageSourceOf(InMemoryBackend()), isNull);
       expect(usageSourceOf(_Counting(InMemoryBackend())), isNull);
     });
 
     test('the one nearest the top wins', () {
-      final inner = LedgerBackend(InMemoryBackend());
-      final outer = LedgerBackend(inner);
+      final inner = _Indexed(InMemoryBackend());
+      final outer = _Indexed(inner);
 
       expect(usageSourceOf(outer), same(outer));
     });
   });
 
-  group('LedgerBackend as a UsageSource', () {
-    late InMemoryBackend backing;
-    late LedgerBackend ledger;
-
-    setUp(() {
-      backing = InMemoryBackend();
-      ledger = LedgerBackend(backing);
-    });
-
-    Future<void> put(String key, int size, {DateTime? at}) async {
-      await backing.write(key, Uint8List(size));
-      if (at != null) backing.setLastModified(key, at);
-    }
-
-    test('cannot answer until it has been loaded, and then can', () async {
-      await put('a', 10);
-      expect(await ledger.bytesUnder(''), isNull);
-      expect(
-        await ledger.candidates('', order: EvictionOrder.oldestWritten),
-        isNull,
-      );
-
-      await ledger.reconcile('');
-
-      expect(await ledger.bytesUnder(''), 10);
-      expect(await ledger.candidates('', order: EvictionOrder.oldestWritten), [
-        isA<ObjectInfo>().having((i) => i.key, 'key', 'a'),
-      ]);
-    });
-
-    test(
-      'candidates come in the order asked, ties by key, then skip and limit',
-      () async {
-        await put('c', 1, at: DateTime.utc(2020, 1, 1));
-        await put('a', 1, at: DateTime.utc(2020, 1, 1));
-        await put('b', 1, at: DateTime.utc(2019, 1, 1));
-        await put('d', 1, at: DateTime.utc(2021, 1, 1));
-        await ledger.reconcile('');
-
-        Future<List<String>> keys({int? limit, int skip = 0}) async => [
-          for (final i in (await ledger.candidates(
-            '',
-            order: EvictionOrder.oldestWritten,
-            limit: limit,
-            skip: skip,
-          ))!)
-            i.key,
-        ];
-
-        expect(await keys(), ['b', 'a', 'c', 'd']);
-        expect(await keys(limit: 2), ['b', 'a']);
-        expect(await keys(limit: 2, skip: 1), ['a', 'c']);
-        expect(await keys(skip: 3), ['d']);
-        expect(await keys(skip: 9), isEmpty);
-        expect(await keys(limit: 0), isEmpty);
-      },
-    );
-
-    test('the other two orders rank by use', () async {
-      await ledger.write('old', Uint8List(1));
-      await ledger.write('mid', Uint8List(1));
-      await ledger.write('new', Uint8List(1));
-      backing.setLastModified('old', DateTime.utc(2020, 1, 1));
-      backing.setLastModified('mid', DateTime.utc(2020, 1, 2));
-      backing.setLastModified('new', DateTime.utc(2020, 1, 3));
-      // "old" was read a lot, long after it was written; "mid" once.
-      await ledger.patchMetadata('old', {
-        accessedAtMetadataKey: '${DateTime.utc(2022).microsecondsSinceEpoch}',
-        accessCountMetadataKey: '9',
-      });
-      await ledger.patchMetadata('mid', {
-        accessedAtMetadataKey: '${DateTime.utc(2021).microsecondsSinceEpoch}',
-        accessCountMetadataKey: '1',
-      });
-      await ledger.reconcile('');
-
-      Future<List<String>> keys(EvictionOrder order) async => [
-        for (final i in (await ledger.candidates('', order: order))!) i.key,
-      ];
-
-      expect(await keys(EvictionOrder.oldestWritten), ['old', 'mid', 'new']);
-      expect(await keys(EvictionOrder.leastRecentlyUsed), [
-        'new',
-        'mid',
-        'old',
-      ]);
-      expect(await keys(EvictionOrder.leastFrequentlyUsed), [
-        'new',
-        'mid',
-        'old',
-      ]);
-    });
-
-    test('bytes and candidates are of the prefix asked', () async {
-      await put('a/1', 10);
-      await put('a/2', 20);
-      await put('b/1', 40);
-      await ledger.reconcile('');
-
-      expect(await ledger.bytesUnder('a/'), 30);
-      expect(await ledger.bytesUnder(''), 70);
-      expect(
-        [
-          for (final i in (await ledger.candidates(
-            'b/',
-            order: EvictionOrder.oldestWritten,
-          ))!)
-            i.key,
-        ],
-        ['b/1'],
-      );
-    });
-
-    test('growth is told with the bytes now, once loaded, and not after '
-        'unsubscribing', () async {
-      final told = <int>[];
-      final stop = ledger.addGrowthListener('', told.add);
-
-      await ledger.write('a', Uint8List(10)); // not loaded: nothing to say
-      expect(told, isEmpty);
-
-      await ledger.reconcile(''); // the load itself is news
-      expect(told, [10]);
-
-      await ledger.write('b', Uint8List(5));
-      expect(told, [10, 15]);
-
-      stop();
-      await ledger.write('c', Uint8List(5));
-      expect(told, [10, 15]);
-    });
-
-    test(
-      'reconcile puts the ledger right for what changed behind it',
-      () async {
-        await put('a', 10);
-        await ledger.reconcile('');
-        await put('b', 7); // behind the ledger's back
-        await backing.delete('a');
-        expect(
-          await ledger.bytesUnder(''),
-          10,
-          reason: 'it has not seen either',
-        );
-
-        await ledger.reconcile('');
-
-        expect(await ledger.bytesUnder(''), 7);
-      },
-    );
-
-    test('forget drops what it held for a key', () async {
-      await put('a', 10);
-      await put('b', 7);
-      await ledger.reconcile('');
-
-      await ledger.forget('a');
-
-      expect(await ledger.bytesUnder(''), 7);
-      expect(
-        [
-          for (final i in (await ledger.candidates(
-            '',
-            order: EvictionOrder.oldestWritten,
-          ))!)
-            i.key,
-        ],
-        ['b'],
-      );
-    });
-  });
-
-  group('the lifecycle through a source that is not a ledger', () {
+  group('the lifecycle through a source', () {
     late InMemoryBackend backing;
     late _Indexed source;
     late _Counting stack;
@@ -414,11 +245,13 @@ void runUsageSourceBattery() {
       'of the source',
       () async {
         final cellar = await open(maxBytes: 1000);
+        final askedAtOpen =
+            source.bytesAsked; // the load asks once what it holds
 
         await seed(cellar, 50);
         await cellar.settle();
 
-        expect(source.bytesAsked, 0);
+        expect(source.bytesAsked, askedAtOpen);
         expect(source.candidateCalls, isEmpty);
         expect(await keys(), hasLength(50));
         await cellar.close();
@@ -591,6 +424,213 @@ void runUsageSourceBattery() {
         await lax.close();
       },
     );
+
+    /// Ten bytes at each of [names], in order. Written in order, so an eviction that goes
+    /// oldest first goes in this order (a tie in time breaks by key).
+    Future<void> put(Cellar cellar, List<String> names) async {
+      for (final name in names) {
+        await cellar.write(name, Uint8List(10));
+      }
+    }
+
+    test('a write that takes the partition over its cap evicts at once, with '
+        'no timer and no call to run the lifecycle', () async {
+      final cellar = await open(maxBytes: 40);
+
+      await put(cellar, ['k1', 'k2', 'k3', 'k4', 'k5']); // 50 bytes, cap 40
+      await cellar.settle();
+
+      expect(await keys(), {'k2', 'k3', 'k4', 'k5'});
+      await cellar.close();
+    });
+
+    test(
+      'without the switch, nothing is evicted until the timer\'s pass',
+      () async {
+        final cellar = await open(maxBytes: 40, enforce: false);
+
+        await put(cellar, ['k1', 'k2', 'k3', 'k4', 'k5']);
+        await cellar.settle();
+        expect(await keys(), hasLength(5));
+
+        await cellar.runLifecycleNow();
+        expect(await keys(), {'k2', 'k3', 'k4', 'k5'});
+        await cellar.close();
+      },
+    );
+
+    test('passes of one partition never overlap, however many writes come '
+        'at once, and the partition ends under its cap', () async {
+      var inGuard = 0;
+      var mostAtOnce = 0;
+      final cellar = await open(
+        maxBytes: 40,
+        guard: (info, action) async {
+          mostAtOnce = ++inGuard > mostAtOnce ? inGuard : mostAtOnce;
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+          await action.evict();
+          inGuard--;
+        },
+      );
+
+      await Future.wait([
+        for (var i = 0; i < 30; i++)
+          cellar.write('k${i.toString().padLeft(2, '0')}', Uint8List(10)),
+      ]);
+      await cellar.settle();
+
+      expect(mostAtOnce, 1);
+      expect(await keys(), hasLength(4));
+      await cellar.close();
+    });
+
+    test(
+      'a guard that declines leaves the object, and the pass goes on',
+      () async {
+        final cellar = await open(
+          maxBytes: 40,
+          guard: (info, action) async {
+            if (info.key != 'k1') await action.evict();
+          },
+        );
+
+        await put(cellar, ['k1', 'k2', 'k3', 'k4', 'k5']);
+        await cellar.settle();
+
+        expect(await keys(), {'k1', 'k3', 'k4', 'k5'});
+        await cellar.close();
+      },
+    );
+
+    test('keeping everything leaves the partition over its cap and ends the '
+        'pass, rather than looping', () async {
+      final cellar = await open(maxBytes: 40, canEvict: (info) => false);
+
+      await put(cellar, ['k1', 'k2', 'k3', 'k4', 'k5']);
+      await cellar.settle();
+
+      expect(await keys(), hasLength(5));
+      await cellar.close();
+    });
+
+    test(
+      'a partition already over its cap is brought under it when the '
+      'cellar opens, though the source says nothing of its own load',
+      () async {
+        for (var i = 1; i <= 6; i++) {
+          await backing.write('k$i', Uint8List(10));
+          backing.setLastModified('k$i', DateTime.utc(2020, 1, 1, 0, 0, i));
+        }
+
+        final cellar = await open(maxBytes: 40);
+        await cellar.settle();
+
+        expect(await keys(), {'k3', 'k4', 'k5', 'k6'});
+        await cellar.close();
+      },
+    );
+
+    test(
+      'the order a policy names is the order the source is asked for',
+      () async {
+        final cellar = await open(
+          maxBytes: 40,
+          policy: EvictionPolicy.leastRecentlyUsed,
+        );
+
+        await put(cellar, ['k1', 'k2', 'k3', 'k4', 'k5']);
+        await cellar.settle();
+
+        expect(source.candidateCalls, isNotEmpty);
+        expect(
+          source.candidateCalls.every(
+            (c) => c.order == EvictionOrder.leastRecentlyUsed,
+          ),
+          isTrue,
+        );
+        await cellar.close();
+      },
+    );
+
+    test('close waits for a pass that is running', () async {
+      final release = Completer<void>();
+      var evicted = false;
+      final cellar = await open(
+        maxBytes: 40,
+        guard: (info, action) async {
+          await release.future;
+          await action.evict();
+          evicted = true;
+        },
+      );
+      await put(cellar, ['k1', 'k2', 'k3', 'k4', 'k5']);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+
+      final closing = cellar.close();
+      release.complete();
+      await closing;
+
+      expect(
+        evicted,
+        isTrue,
+        reason: 'the pass finished before close returned',
+      );
+    });
+
+    test('a source beneath the cellar\'s own encryption is found, and the cap '
+        'is kept in the bytes that are stored', () async {
+      final cellar = Cellar.withBackends(
+        {'main': stack},
+        defaultPartition: 'main',
+        encryption: CellarEncryption(
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('test-key'),
+        ),
+        lifecycles: {
+          'main': const Lifecycle.cache(maxBytes: 120, enforceOnWrite: true),
+        },
+      );
+      await cellar.open();
+      await cellar.settle();
+
+      await put(cellar, ['k1', 'k2', 'k3', 'k4', 'k5']);
+      await cellar.settle();
+
+      // Each object is stored with a header and a check, so it is larger than the ten
+      // bytes written, and the cap counts what is stored.
+      expect(backing.objectCount, lessThan(5), reason: 'it evicted');
+      expect(backing.totalBytes, lessThanOrEqualTo(120));
+      await cellar.close();
+    });
+
+    test('a partition that enforces its cap on write and has no source in its '
+        'stack is refused at open, and one that does not is not', () async {
+      final bare = Cellar.withBackends(
+        {'main': InMemoryBackend()},
+        defaultPartition: 'main',
+        lifecycles: {
+          'main': const Lifecycle.cache(maxBytes: 100, enforceOnWrite: true),
+        },
+      );
+      await expectLater(
+        bare.open(),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('main'), contains('UsageSource')),
+          ),
+        ),
+      );
+
+      final lax = Cellar.withBackends(
+        {'main': InMemoryBackend()},
+        defaultPartition: 'main',
+        lifecycles: {'main': const Lifecycle.cache(maxBytes: 100)},
+      );
+      await lax.open();
+      await lax.close();
+    });
   });
 }
 

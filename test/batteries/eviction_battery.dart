@@ -8,6 +8,8 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:test/test.dart';
 
+import '../harness/in_memory_backend.dart';
+
 void runEvictionBattery() {
   group('Eviction', () {
     Uint8List sized(int n) => Uint8List(n);
