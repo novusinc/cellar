@@ -23,6 +23,7 @@ import '../batteries/usage_source_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../batteries/verifying_battery.dart';
 import '../harness/fake_encryptor.dart';
+import '../harness/in_memory_backend.dart';
 
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:cellar_test/cellar_test.dart';

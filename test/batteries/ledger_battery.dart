@@ -9,6 +9,8 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:test/test.dart';
 
+import '../harness/in_memory_backend.dart';
+
 /// Counts the listings it is asked for: the cost the ledger exists to avoid.
 class _Counting extends ForwardingBackend {
   _Counting(super.inner);

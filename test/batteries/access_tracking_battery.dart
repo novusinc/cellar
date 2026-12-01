@@ -10,6 +10,8 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:test/test.dart';
 
+import '../harness/in_memory_backend.dart';
+
 /// Runs the battery over the backend [create] makes (one per test).
 void runAccessTrackingBattery(
   String label, {

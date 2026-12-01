@@ -26,6 +26,7 @@ import '../batteries/usage_source_battery.dart';
 import '../batteries/stack_battery.dart';
 import '../batteries/verifying_battery.dart';
 import '../harness/fake_encryptor.dart';
+import '../harness/in_memory_backend.dart';
 import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_list_battery.dart';
 import '../platform/web/indexed_db_patch_battery.dart';

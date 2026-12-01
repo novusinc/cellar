@@ -11,6 +11,7 @@ import 'package:test/test.dart';
 
 import '../harness/fake_digester.dart';
 import '../harness/fake_encryptor.dart';
+import '../harness/in_memory_backend.dart';
 
 void runReservedPrefixBattery() {
   group('the cellar. prefix', () {
