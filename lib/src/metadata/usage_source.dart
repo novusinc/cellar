@@ -14,8 +14,8 @@ typedef UsageGrowthListener = void Function(int bytes);
 /// A cap on a partition needs one number, "how many bytes are in it", and an order to
 /// evict in. From a backend that only stores objects, the one way to get either is to
 /// list every object (on a disk, one sidecar read each). A backend that keeps its own
-/// tally, a `LedgerBackend` in memory or a metadata database, implements this, and the
-/// lifecycle uses it wherever it finds one in a partition's stack ([usageSourceOf]):
+/// tally, such as a metadata database, implements this, and the lifecycle uses it
+/// wherever it finds one in a partition's stack ([usageSourceOf]):
 /// for the cap check on write, `Cellar.freeBytes`, `Cellar.shrinkTo`,
 /// `Cellar.runLifecycleNow` and the timer's pass. A backend without it is listed, as
 /// it always was.
@@ -23,7 +23,7 @@ typedef UsageGrowthListener = void Function(int bytes);
 /// Every key here is the **backend's** key, with the cellar's `keyPrefix` on it, and
 /// `prefix` says which of them are asked about; the cellar strips the prefix itself.
 ///
-/// A source that cannot answer yet (a ledger that has not been loaded) answers null,
+/// A source that cannot answer yet (one that has not been loaded) answers null,
 /// and the lifecycle lists instead, which is what loads it.
 abstract interface class UsageSource {
   /// The bytes held by the objects whose key starts with [prefix], or null when this
