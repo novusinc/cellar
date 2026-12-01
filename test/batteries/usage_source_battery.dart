@@ -15,6 +15,7 @@ import 'package:cellar/cellar.dart';
 import 'package:cellar/cellar_lowlevel.dart';
 import 'package:test/test.dart';
 
+import '../harness/fake_encryptor.dart';
 import '../harness/in_memory_backend.dart';
 
 /// Counts the listings it is asked for: what a source exists to avoid.
@@ -574,6 +575,32 @@ void runUsageSourceBattery() {
         isTrue,
         reason: 'the pass finished before close returned',
       );
+    });
+
+    test('a source beneath the cellar\'s own encryption is found, and the cap '
+        'is kept in the bytes that are stored', () async {
+      final cellar = Cellar.withBackends(
+        {'main': stack},
+        defaultPartition: 'main',
+        encryption: CellarEncryption(
+          encryptor: FakeEncryptor(),
+          keyResolver: const FixedKeyResolver('test-key'),
+        ),
+        lifecycles: {
+          'main': const Lifecycle.cache(maxBytes: 120, enforceOnWrite: true),
+        },
+      );
+      await cellar.open();
+      await cellar.settle();
+
+      await put(cellar, ['k1', 'k2', 'k3', 'k4', 'k5']);
+      await cellar.settle();
+
+      // Each object is stored with a header and a check, so it is larger than the ten
+      // bytes written, and the cap counts what is stored.
+      expect(backing.objectCount, lessThan(5), reason: 'it evicted');
+      expect(backing.totalBytes, lessThanOrEqualTo(120));
+      await cellar.close();
     });
 
     test('a partition that enforces its cap on write and has no source in its '

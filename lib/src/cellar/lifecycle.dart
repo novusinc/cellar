@@ -125,7 +125,10 @@ class Lifecycle {
   /// On, the partition's stack must hold a `UsageSource` (a backend that knows what it
   /// holds without listing it, such as one that keeps its records in a database; see
   /// `usageSourceOf`): the cellar adds none of its own, and refuses to open a
-  /// partition that asks for this and has none. A write that takes the partition
+  /// partition that asks for this and has none. The lookup walks down the layers that
+  /// are `ForwardingBackend`s, and past the cellar's own encryption; a decorator of
+  /// yours that is not one (a `ChunkedBackend` changes what an object is, so a source
+  /// beneath it would count chunks) hides a source beneath it. A write that takes the partition
   /// over its cap starts an eviction pass at once, in the background, from what the
   /// source knows, in [evictionPolicy] order and through [canEvict] and
   /// [evictionGuard] as the timer's pass does. The write does not wait for it, and a

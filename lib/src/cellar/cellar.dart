@@ -282,8 +282,12 @@ class Cellar {
       }
       // A partition that keeps its cap as it is written to needs to know what it holds
       // without listing it: a source of that in its stack (`UsageSource`) says so, and
-      // the cellar adds none of its own.
-      final usage = usageSourceOf(backend);
+      // the cellar adds none of its own. The cellar's own encryption layer is not a
+      // `ForwardingBackend`, so the walk down the stack stops at it; it keeps the keys and
+      // one object to an object, so a source beneath it still says what is held (in the
+      // bytes that are stored), and is looked for there too.
+      final usage =
+          usageSourceOf(backend) ?? (enc == null ? null : usageSourceOf(raw));
       if (usage == null && _wantsEnforceOnWrite(cfg.lifecycle)) {
         throw StateError(
           'Partition "$partitionName" has Lifecycle.enforceOnWrite and a maxBytes, '
