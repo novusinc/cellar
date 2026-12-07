@@ -33,8 +33,10 @@ class FsShimWebPlatform implements FsShimPlatform {
 
   final FileSystemOpfsWeb _fs;
 
+  /// A path of the origin-private file system, so that what was written there is moved
+  /// into a store without being copied.
   @override
-  bool get hasFilePaths => false;
+  bool get hasFilePaths => true;
 
   @override
   Future<void> createFolder(String path) async {
@@ -78,7 +80,8 @@ class FsShimWebPlatform implements FsShimPlatform {
   }
 
   @override
-  Future<bool> isSameFile(String first, String second) async => first == second;
+  Future<bool> isSameFile(String first, String second) async =>
+      _fs.path.canonicalize(first) == _fs.path.canonicalize(second);
 
   @override
   bool isTombstone(String path) => false;

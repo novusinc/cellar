@@ -95,7 +95,8 @@ abstract interface class DataStore {
   /// Stages the file at [path]. With [move] the file itself becomes the staged object when
   /// a rename is possible (the same volume), so no bytes are copied; when it is not, it is
   /// copied in and the source deleted once the copy is whole. Without [move] it is copied
-  /// and left where it was. Where there are no file paths (a browser) it is unsupported.
+  /// and left where it was. A store with no file paths refuses it (`OpfsDataStore`;
+  /// `FsShimDataStore` in a browser takes a path of the origin-private file system).
   Future<StagedObject> stageFile(String path, {bool move = false});
 
   /// Makes the staged object [id] the object at [key], replacing what is there,

@@ -66,12 +66,66 @@ void runFsShimDataStoreBattery() {
       expect(FsShimDataStore.isSupported, isTrue);
     });
 
-    test('there is no file to import or hand back in a browser', () async {
-      await expectLater(
-        store.importFile('k', '/some/path'),
-        throwsUnsupportedError,
+    group('with a file elsewhere in the origin-private file system', () {
+      late fs.File outside;
+
+      setUp(() async {
+        outside = fs.fileSystemOpfsWeb.file('${fixture.root}_outside');
+        await outside.writeAsBytes(_bytes(300, 7));
+      });
+
+      tearDown(() async {
+        if (await outside.exists()) await outside.delete();
+      });
+
+      test('stageFile with move makes it the staged object', () async {
+        final staged = await store.stageFile(outside.path, move: true);
+
+        expect(await outside.exists(), isFalse);
+        expect(await store.promote(staged.id, 'k'), isTrue);
+        expect(await store.read('k'), _bytes(300, 7));
+      });
+
+      test('importFile copies it, or with move takes it', () async {
+        await store.importFile('copied', outside.path);
+        expect(await outside.exists(), isTrue);
+
+        await store.importFile('moved', outside.path, move: true);
+
+        expect(await outside.exists(), isFalse);
+        expect(await store.read('copied'), _bytes(300, 7));
+        expect(await store.read('moved'), _bytes(300, 7));
+      });
+
+      test('returnStaged puts a moved file back', () async {
+        final staged = await store.stageFile(outside.path, move: true);
+
+        await store.returnStaged(staged.id, outside.path);
+
+        expect(await outside.readAsBytes(), _bytes(300, 7));
+        expect(await store.isStaged(staged.id), isFalse);
+      });
+
+      test('a path that is not a file is not found', () async {
+        await expectLater(
+          store.stageFile('${fixture.root}_nowhere'),
+          throwsA(isA<FileNotFoundError>()),
+        );
+        expect(await store.listStaged(), isEmpty);
+      });
+
+      test(
+        'the file already stored at the key is refused, however its path is written',
+        () async {
+          await store.write('k', _bytes(10, 1));
+
+          await expectLater(
+            store.importFile('k', '${fixture.root}//k', move: true),
+            throwsArgumentError,
+          );
+          expect(await store.read('k'), _bytes(10, 1));
+        },
       );
-      await expectLater(store.stageFile('/some/path'), throwsUnsupportedError);
     });
 
     test(

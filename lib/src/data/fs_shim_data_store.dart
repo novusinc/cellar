@@ -25,6 +25,9 @@ import 'package:fs_shim/fs.dart' as fs;
 /// is the [FsShimPlatform]'s. In a browser the bytes are written through a worker and never
 /// with `createWritable`, which in Safari leaves a copy of every file written on disk; a
 /// browser that cannot host the store says so in [isSupported].
+///
+/// A file path ([stageFile], [importFile], [returnStaged]) is a device's, and in a browser
+/// one of the origin-private file system: what was written there is moved in, not copied.
 class FsShimDataStore with DisposeGuard implements DataStore {
   /// A store of the files under [root] in this platform's file system: a directory on a
   /// device, a `/`-separated path in the origin-private file system in a browser.

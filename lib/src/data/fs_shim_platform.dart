@@ -7,7 +7,8 @@ typedef FsShimHost = ({fs.FileSystem fileSystem, FsShimPlatform platform});
 /// What the portable file API has no call for, which each platform supplies to a
 /// `FsShimDataStore`. A path is one of the file system's.
 abstract interface class FsShimPlatform {
-  /// Whether a file outside the store can be named by a path (false in a browser).
+  /// Whether a file outside the store can be named by a path: a device's, or in a browser
+  /// one of the origin-private file system.
   bool get hasFilePaths;
 
   /// Creates the folder and any missing above it, durably.
