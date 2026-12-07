@@ -36,15 +36,15 @@ import 'package:cellar/src/decorators/forwarding/forwarding_backend.dart';
 /// metadata. Like every decorator it does not dispose what it wraps.
 class AccessTrackingBackend extends ForwardingBackend {
   /// Track reads of [inner]. [minInterval] is the shortest time between two
-  /// records of one key; [now] is the clock (inject one in a test); [onError] hears
+  /// records of one key; [_now] is the clock (inject one in a test); [onError] hears
   /// a record that failed.
   AccessTrackingBackend(
     super.inner, {
     this.minInterval = const Duration(minutes: 1),
-    DateTime Function() now = DateTime.now,
+    this._now = DateTime.now,
     this.onError,
     this.patcher,
-  }) : _now = now;
+  });
 
   /// The shortest time between two records of one key.
   final Duration minInterval;

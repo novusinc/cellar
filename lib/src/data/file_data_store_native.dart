@@ -11,6 +11,7 @@ import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
+import 'package:cellar/src/data/native_files.dart';
 import 'package:cellar/src/data/staged_object.dart';
 
 /// A [DataStore] over native files (`dart:io`): the key is the path under a base directory,
@@ -30,9 +31,8 @@ class FileDataStore with DisposeGuard implements DataStore {
   /// A store rooted at `baseDir`. `osBackup` false keeps the directory out of the platform's
   /// backup (iCloud, Time Machine), applied on the first write; a no-op where there is no such
   /// thing. `os` replaces the per-OS behaviour, so a test can inject a fault.
-  FileDataStore(this._baseDir, {bool osBackup = true, FileSystemOs? os})
-    : _osBackup = osBackup,
-      _os = os ?? FileSystemOs.current();
+  FileDataStore(this._baseDir, {this._osBackup = true, FileSystemOs? os})
+    : _os = os ?? FileSystemOs.current();
 
   /// Marks the temp file of a write in progress, as in the file system backend.
   static const String writeTempSuffix = '.cellar_write.';
@@ -79,17 +79,6 @@ class FileDataStore with DisposeGuard implements DataStore {
         _random.nextInt(0x100000000).toRadixString(16),
     ].join();
     return '$filePath$writeTempSuffix$unique';
-  }
-
-  /// Flushes [file] to disk (an `fsync`), so the rename that promotes it cannot outlive the
-  /// data on a file system that reorders the two.
-  Future<void> _flushToDisk(File file) async {
-    final handle = await file.open(mode: FileMode.append);
-    try {
-      await handle.flush();
-    } finally {
-      await handle.close();
-    }
   }
 
   /// Writes the object atomically: [fill] writes the whole content into a temp beside the key
@@ -153,7 +142,7 @@ class FileDataStore with DisposeGuard implements DataStore {
         }
         rethrow;
       }
-      await _flushToDisk(temp);
+      await flushFileToDisk(temp);
     });
   }
 
@@ -249,7 +238,7 @@ class FileDataStore with DisposeGuard implements DataStore {
     }
     // A prefix ending in '/' is exactly a directory subtree.
     if (prefix.endsWith('/')) {
-      await _deleteSubtree(Directory('$_baseDir/$prefix'));
+      await deleteTree(_os, Directory('$_baseDir/$prefix'));
       return;
     }
     // A bare prefix is a raw string prefix: the object named by it, the subtree under it
@@ -269,27 +258,7 @@ class FileDataStore with DisposeGuard implements DataStore {
     if (entity is File) {
       await _os.deleteFile(entity);
     } else if (entity is Directory) {
-      await _deleteSubtree(entity);
-    }
-  }
-
-  /// Deletes a directory tree, honouring Windows tombstones: the fast whole-tree delete first,
-  /// and per-file safe deletes when held files block it.
-  Future<void> _deleteSubtree(Directory dir) async {
-    if (!await dir.exists()) return;
-    try {
-      await dir.delete(recursive: true);
-      return;
-    } on FileSystemException {
-      // Fall through to per-file deletion with a tombstone fallback.
-    }
-    await for (final entity in dir.list(recursive: true, followLinks: false)) {
-      if (entity is File) await _os.deleteFile(entity);
-    }
-    try {
-      await dir.delete(recursive: true);
-    } on FileSystemException {
-      // A tombstoned file may still hold the directory; sweepLeftovers reaps it.
+      await deleteTree(_os, entity);
     }
   }
 
@@ -415,7 +384,7 @@ class FileDataStore with DisposeGuard implements DataStore {
         }
         rethrow;
       }
-      await _flushToDisk(file);
+      await flushFileToDisk(file);
       await _syncStaged();
     } catch (_) {
       await _discardTemp(file);
@@ -457,7 +426,7 @@ class FileDataStore with DisposeGuard implements DataStore {
     }
     try {
       await source.copy(file.path);
-      await _flushToDisk(file);
+      await flushFileToDisk(file);
       await _syncStaged();
     } catch (_) {
       await _discardTemp(file);
@@ -503,7 +472,7 @@ class FileDataStore with DisposeGuard implements DataStore {
       // Another volume: copy it out, and let go of the staged one only when that is whole
       // and on the disk (it may be the only copy).
       final copy = await staged.copy(path);
-      await _flushToDisk(copy);
+      await flushFileToDisk(copy);
       await _os.syncFolder(copy.parent.path);
       await _os.deleteFile(staged);
     }
@@ -652,7 +621,7 @@ class FileDataStore with DisposeGuard implements DataStore {
     }
     await _commit(key, (temp) async {
       await source.copy(temp.path);
-      await _flushToDisk(temp);
+      await flushFileToDisk(temp);
     });
     // The source goes only now that the object exists.
     if (move) await _os.deleteFile(source);
@@ -668,34 +637,7 @@ class FileDataStore with DisposeGuard implements DataStore {
     checkNotDisposed();
     final file = _file(key);
     if (!file.existsSync()) throw FileNotFoundError(key);
-    if (!exclusive) {
-      // Shared: the object's own path, no copy. Release is a no-op.
-      return MaterializedFile(
-        localPath: file.path,
-        key: key,
-        release: () async {},
-      );
-    }
-    // Exclusive: a private copy the caller owns.
-    final tempDir = await Directory.systemTemp.createTemp('cellar_');
-    final tempFile = File('${tempDir.path}/${file.path.split('/').last}');
-    await file.copy(tempFile.path);
-    return MaterializedFile(
-      localPath: tempFile.path,
-      key: key,
-      release: () async {
-        try {
-          await tempFile.delete();
-        } on FileSystemException {
-          return; // The OS temp reaper owns it now.
-        }
-        try {
-          await tempDir.delete();
-        } on FileSystemException {
-          // Non-empty or held: left to the OS.
-        }
-      },
-    );
+    return materializeNativeFile(file, key, exclusive: exclusive);
   }
 
   // ── Housekeeping ──

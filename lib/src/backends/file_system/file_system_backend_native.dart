@@ -49,16 +49,15 @@ class FileSystemBackend
     implements MetadataPatchableBackend, MovableBackend, ImportableBackend {
   /// Create a backend rooted at `baseDir`.
   ///
-  /// [osBackup] (default `true`) controls whether the directory
+  /// [_osBackup] (default `true`) controls whether the directory
   /// participates in OS backup (iCloud on iOS, Time Machine on macOS).
   /// Pass `false` for partitions whose contents are regenerable (cache,
   /// scratch) so they don't waste the user's backup quota. No-op on
   /// platforms without the concept.
   /// [os] overrides the per-OS behavior seam — tests inject a specific
   /// OS to exercise its paths on any machine.
-  FileSystemBackend(this._baseDir, {bool osBackup = true, FileSystemOs? os})
-    : _osBackup = osBackup,
-      _os = os ?? FileSystemOs.current();
+  FileSystemBackend(this._baseDir, {this._osBackup = true, FileSystemOs? os})
+    : _os = os ?? FileSystemOs.current();
 
   /// Suffix marking Windows delete-while-open leftovers — see
   /// [WindowsFileSystemOs], the quirk's home.
