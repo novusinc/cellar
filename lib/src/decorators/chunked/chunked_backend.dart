@@ -85,11 +85,8 @@ abstract interface class SuffixListableBackend implements StorageBackend {
 class ChunkedBackend
     with DisposeGuard
     implements patch.MetadataPatchableBackend {
-  /// Wrap [backing], splitting every object into [chunkSize]-byte records.
-  ChunkedBackend({
-    required StorageBackend backing,
-    this.chunkSize = defaultChunkSize,
-  }) : _backing = backing;
+  /// Wrap [_backing], splitting every object into [chunkSize]-byte records.
+  ChunkedBackend({required this._backing, this.chunkSize = defaultChunkSize});
 
   /// Default chunk size — 64 KiB.
   ///

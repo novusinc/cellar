@@ -16,7 +16,7 @@ topics:
   - cross-platform
 
 environment:
-  sdk: ">=3.11.0 <4.0.0"
+  sdk: ">=3.12.0 <4.0.0"
 
 # Pure Dart on purpose — no Flutter SDK, no plugins. Flutter apps use
 # package:cellar_flutter, which resolves storage roots via path_provider

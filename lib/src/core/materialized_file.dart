@@ -23,13 +23,13 @@
 /// done. The exact effect depends on the backend and how this handle
 /// was created — see `StorageBackend.materialize`'s behavior matrix.
 class MaterializedFile {
-  /// Bundle a [localPath] handle with its [release] cleanup.
+  /// Bundle a [localPath] handle with its [_release] cleanup.
   MaterializedFile({
     required this.localPath,
     required this.key,
-    required Future<void> Function() release,
+    required this._release,
     this.blob,
-  }) : _release = release;
+  });
 
   /// The platform-local handle. A filesystem path on native, a Blob URL
   /// on web. Valid until [release] is called.

@@ -38,8 +38,7 @@ class OpfsDataStore with DisposeGuard implements DataStore {
   /// A store in the OPFS directory `directory`, created when it does not exist: a `/`-separated
   /// path of key-grammar segments, relative to the origin's root. `now` is the clock the temp
   /// names are stamped with and [sweepLeftovers] measures by; a test replaces it.
-  OpfsDataStore(this._directory, {DateTime Function() now = DateTime.now})
-    : _now = now {
+  OpfsDataStore(this._directory, {this._now = DateTime.now}) {
     validateKey(_directory);
   }
 

@@ -30,9 +30,8 @@ class FileDataStore with DisposeGuard implements DataStore {
   /// A store rooted at `baseDir`. `osBackup` false keeps the directory out of the platform's
   /// backup (iCloud, Time Machine), applied on the first write; a no-op where there is no such
   /// thing. `os` replaces the per-OS behaviour, so a test can inject a fault.
-  FileDataStore(this._baseDir, {bool osBackup = true, FileSystemOs? os})
-    : _osBackup = osBackup,
-      _os = os ?? FileSystemOs.current();
+  FileDataStore(this._baseDir, {this._osBackup = true, FileSystemOs? os})
+    : _os = os ?? FileSystemOs.current();
 
   /// Marks the temp file of a write in progress, as in the file system backend.
   static const String writeTempSuffix = '.cellar_write.';

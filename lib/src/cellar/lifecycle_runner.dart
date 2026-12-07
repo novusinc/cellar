@@ -31,12 +31,9 @@ typedef EvictionErrorCallback =
 /// not shield everything newer from the size cap. Failed victims retry
 /// on the next tick.
 class LifecycleRunner {
-  /// [now] injects the clock for age-eviction tests; production uses the
+  /// [_now] injects the clock for age-eviction tests; production uses the
   /// real one.
-  LifecycleRunner({
-    DateTime Function() now = DateTime.now,
-    this.onEvictionError,
-  }) : _now = now;
+  LifecycleRunner({this._now = DateTime.now, this.onEvictionError});
 
   final Map<String, _PartitionLifecycle> _partitions = {};
 
@@ -488,9 +485,8 @@ class _Victims {
   _Victims.paged(this._p, this._usage, this._order, this._total)
     : _objects = null;
 
-  _Victims.listed(this._p, this._objects, this._total, {UsageSource? usage})
-    : _usage = usage,
-      _order = null;
+  _Victims.listed(this._p, this._objects, this._total, {this._usage})
+    : _order = null;
 
   /// How many objects a page holds.
   static const int _pageSize = 64;

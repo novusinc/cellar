@@ -128,7 +128,7 @@ class IndexedDbBackend extends ChunkedBackend {
 class _RawIndexedDbBackend
     with DisposeGuard
     implements SuffixListableBackend, MetadataPatchableBackend {
-  _RawIndexedDbBackend({required String dbName}) : _dbName = dbName;
+  _RawIndexedDbBackend({required this._dbName});
   final String _dbName;
   static const _storeName = 'files';
   static const _dbVersion = 1;

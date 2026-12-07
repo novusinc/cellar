@@ -50,13 +50,13 @@ const String contentDigestAlgorithmMetadataKey =
 ///
 /// Like every decorator it does not dispose the backend it wraps.
 class VerifyingBackend extends ForwardingBackend {
-  /// Wrap [inner]; hash with [digester]. [guardReads] (default true) turns the
+  /// Wrap [inner]; hash with [_digester]. [guardReads] (default true) turns the
   /// length check on reads off, for a caller that cannot afford a `head` per read.
   VerifyingBackend(
     super.inner, {
-    required ContentDigester digester,
+    required this._digester,
     this.guardReads = true,
-  }) : _digester = digester;
+  });
 
   final ContentDigester _digester;
 

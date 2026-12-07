@@ -57,18 +57,15 @@ import 'package:cellar/src/core/write_options.dart';
 class EncryptedBackend
     with DisposeGuard
     implements patch.MetadataPatchableBackend {
-  /// Wrap [inner] with transparent encryption via [encryptor], resolving
-  /// per-object keys through [keyResolver] (or explicit per-write keys).
+  /// Wrap [_inner] with transparent encryption via [_encryptor], resolving
+  /// per-object keys through [_keyResolver] (or explicit per-write keys).
   EncryptedBackend({
-    required StorageBackend inner,
-    required FileEncryptor encryptor,
-    EncryptionKeyResolver? keyResolver,
-    StorageBackend? decryptCache,
+    required this._inner,
+    required this._encryptor,
+    this._keyResolver,
+    this._decryptCache,
     this.encryptByDefault = true,
-  }) : _inner = inner,
-       _encryptor = encryptor,
-       _keyResolver = keyResolver,
-       _decryptCache = decryptCache;
+  });
 
   /// Reserved marker for one-shot plaintext temps written by [materialize].
   /// Keys containing this marker are hidden from [list] and swept on the
