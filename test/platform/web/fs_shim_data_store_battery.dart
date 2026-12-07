@@ -9,6 +9,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cellar/cellar_lowlevel.dart';
+import 'package:fs_shim/fs_browser.dart' show newFileSystemWeb;
 import 'package:fs_shim/fs_opfs_web.dart' as fs;
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
@@ -44,8 +45,59 @@ class _Fixture implements DataStoreFixture {
 Uint8List _bytes(int length, int seed) =>
     Uint8List.fromList(List.generate(length, (i) => (i + seed) & 0xff));
 
+/// The same store over IndexedDB, as a browser without the origin-private file system has
+/// it: a database for the suite, and a folder in it for each test.
+class _IndexedDbFixture implements DataStoreFixture {
+  static final fs.FileSystem _fileSystem = newFileSystemWeb(
+    name: 'cellar_fs_shim_test_${Random().nextInt(0x7fffffff)}',
+  );
+
+  final String root = '/${Random().nextInt(0x7fffffff).toRadixString(16)}';
+
+  fs.Directory get _folder => _fileSystem.directory(root);
+
+  @override
+  Future<void> setUp() async {}
+
+  @override
+  Future<void> tearDown() async {
+    if (await _folder.exists()) await _folder.delete(recursive: true);
+  }
+
+  @override
+  Future<DataStore> open() async =>
+      FsShimDataStore.inBrowser(_fileSystem, root);
+
+  @override
+  Future<List<String>> leftovers() async => [
+    if (await _folder.exists())
+      await for (final entity in _folder.list(recursive: true))
+        if (entity.path.contains(FsShimDataStore.writeTempSuffix)) entity.path,
+  ];
+}
+
 void runFsShimDataStoreBattery() {
   runDataStoreBattery('FsShimDataStore', _Fixture.new);
+  runDataStoreBattery('FsShimDataStore over IndexedDB', _IndexedDbFixture.new);
+
+  test('over IndexedDB, a file is handed out as a Blob of its bytes', () async {
+    final fixture = _IndexedDbFixture();
+    final store = await fixture.open();
+    addTearDown(() async {
+      await store.dispose();
+      await fixture.tearDown();
+    });
+    await store.write('k', _bytes(300, 4));
+
+    final handle = await store.materialize('k');
+    addTearDown(handle.release);
+
+    final blob = handle.blob! as web.Blob;
+    expect(
+      (await blob.arrayBuffer().toDart).toDart.asUint8List(),
+      _bytes(300, 4),
+    );
+  });
 
   group('FsShimDataStore in a browser', () {
     late _Fixture fixture;

@@ -43,6 +43,12 @@ class FsShimDataStore with DisposeGuard implements DataStore {
     );
   }
 
+  /// A store in one of `fs_shim`'s browser file systems: the origin-private one, or, for a
+  /// browser without that (a private window), its IndexedDB one (`newFileSystemWeb`). The
+  /// same store either way; over IndexedDB a file handed out is read whole into memory.
+  FsShimDataStore.inBrowser(fs.FileSystem fileSystem, String root)
+    : this.over(fileSystem, root, platform: fsShimBrowserPlatform(fileSystem));
+
   /// A store in a file system of the caller's, with [_platform] for what it has no call for.
   FsShimDataStore.over(
     this._fs,

@@ -25,16 +25,21 @@ FsShimHost fsShimHost() => (
   platform: FsShimWebPlatform(fileSystemOpfsWeb),
 );
 
+/// What goes with [fileSystem], one of `fs_shim`'s in a browser.
+FsShimPlatform fsShimBrowserPlatform(FileSystem fileSystem) =>
+    FsShimWebPlatform(fileSystem);
+
 /// Browser: there is nothing to flush or to keep out of a backup, a rename and a delete are
-/// the file system's own, and a file is handed out as its `Blob`.
+/// the file system's own, and a file is handed out as a `Blob`: the origin-private file
+/// system's own, or from IndexedDB one made of its bytes.
 class FsShimWebPlatform implements FsShimPlatform {
   /// Over the file system the store uses.
   FsShimWebPlatform(this._fs);
 
-  final FileSystemOpfsWeb _fs;
+  final FileSystem _fs;
 
-  /// A path of the origin-private file system, so that what was written there is moved
-  /// into a store without being copied.
+  /// A path of the same file system, so that what was written there is moved into a store
+  /// without being copied.
   @override
   bool get hasFilePaths => true;
 
@@ -92,10 +97,21 @@ class FsShimWebPlatform implements FsShimPlatform {
   @override
   Future<void> excludeFromBackup(String path) async {}
 
+  /// Only the origin-private file system has a file to point at; elsewhere the content
+  /// is read whole into memory to make the `Blob`.
+  Future<web.Blob> _blobOf(String path) async {
+    final fileSystem = _fs;
+    if (fileSystem is FileSystemOpfsWeb) {
+      return await fileSystem.fileBlob(path) as web.Blob;
+    }
+    final bytes = await fileSystem.file(path).readAsBytes();
+    return web.Blob([bytes.toJS].toJS);
+  }
+
   @override
   Future<MaterializedFile> materialize(
     String path,
     String key, {
     required bool exclusive,
-  }) async => materializedBlob(await _fs.fileBlob(path) as web.Blob, key);
+  }) async => materializedBlob(await _blobOf(path), key);
 }
