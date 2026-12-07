@@ -5,7 +5,7 @@ import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/data/fs_shim_platform.dart';
 import 'package:cellar/src/data/native_files.dart';
-import 'package:fs_shim/fs_io.dart' show fileSystemIo;
+import 'package:fs_shim/fs_io.dart' show FileSystem, fileSystemIo;
 
 /// Every phone and desktop has files.
 bool get fsShimSupported => true;
@@ -13,6 +13,10 @@ bool get fsShimSupported => true;
 /// `dart:io`'s file system, with cellar's per-OS behaviour.
 FsShimHost fsShimHost() =>
     (fileSystem: fileSystemIo, platform: FsShimNativePlatform());
+
+/// There is no browser file system here.
+FsShimPlatform fsShimBrowserPlatform(FileSystem fileSystem) =>
+    throw UnsupportedError('FsShimDataStore.inBrowser needs a browser');
 
 /// Native: each call is `dart:io`'s, or cellar's per-OS seam ([FileSystemOs]) for what
 /// differs between systems (folder flush, backup exclusion, Windows delete-while-open).
