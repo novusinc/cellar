@@ -33,6 +33,13 @@ dependencies:
   # Web APIs — IndexedDB backend + Blob-URL materialization
   web: ^1.1.0
 
+  # SPIKE (phase AI): the portable file system, our fork's branch with the OPFS writer worker
+  fs_shim:
+    git:
+      url: https://github.com/novusinc/fs_shim.git
+      ref: b796551a9d3d0d63608cb441b1fe7382585ce3b1
+      path: fs
+
 dev_dependencies:
   # Test runner — VM suites and the Chrome web runner both execute
   # under `dart test`

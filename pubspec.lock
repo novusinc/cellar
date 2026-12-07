@@ -112,6 +112,15 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.0.0"
+  fs_shim:
+    dependency: "direct main"
+    description:
+      path: fs
+      ref: b796551a9d3d0d63608cb441b1fe7382585ce3b1
+      resolved-ref: b796551a9d3d0d63608cb441b1fe7382585ce3b1
+      url: "https://github.com/novusinc/fs_shim.git"
+    source: git
+    version: "2.8.0"
   glob:
     dependency: transitive
     description:
@@ -136,6 +145,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.1.2"
+  idb_shim:
+    dependency: transitive
+    description:
+      name: idb_shim
+      sha256: "44f89bcbb253ac60c91d1827987c3f5967a3bccb89a0187c837f926e83ca1baa"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.11.4"
   io:
     dependency: transitive
     description:
@@ -224,6 +241,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.0"
+  sembast:
+    dependency: transitive
+    description:
+      name: sembast
+      sha256: "4f71f8c95105918fa207065429c913f38d0fb05fec9f3a745bbf4c113f5d482b"
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.10.1"
   shelf:
     dependency: transitive
     description:
@@ -304,6 +329,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.4.1"
+  synchronized:
+    dependency: transitive
+    description:
+      name: synchronized
+      sha256: a77637ebe1460f3b48cac89a790d2eb634f0a8593cab0d3f340c6db174ba9b94
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.6.1+1"
   term_glyph:
     dependency: transitive
     description:
@@ -401,4 +434,4 @@ packages:
     source: hosted
     version: "3.1.3"
 sdks:
-  dart: ">=3.11.0 <4.0.0"
+  dart: ">=3.12.0 <4.0.0"
