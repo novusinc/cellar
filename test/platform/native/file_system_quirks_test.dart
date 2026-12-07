@@ -125,7 +125,7 @@ void main() {
           result.exitCode,
           0,
           reason:
-              'tmutil addexclusion must stamp the sticky exclusion attr '
+              'the exclusion must stamp the sticky attribute '
               'on first write (stderr: ${result.stderr})',
         );
       },

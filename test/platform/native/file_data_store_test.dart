@@ -4,5 +4,6 @@ import 'native_data_store_battery.dart';
 
 void main() => runNativeDataStoreBattery(
   'FileDataStore',
-  (root, {os}) => FileDataStore(root, os: os),
+  (root, {os, osBackup = true}) =>
+      FileDataStore(root, os: os, osBackup: osBackup),
 );

@@ -9,6 +9,7 @@ import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/data/backup_excludable.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
 import 'package:cellar/src/data/native_files.dart';
@@ -27,7 +28,7 @@ import 'package:cellar/src/data/staged_object.dart';
 /// Everything that differs between operating systems goes through the [FileSystemOs] seam,
 /// as in the file system backend (delete-while-open on Windows, backup exclusion on Apple
 /// platforms). `dart:io` only: the web gets the throwing stub through the conditional export.
-class FileDataStore with DisposeGuard implements DataStore {
+class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
   /// A store rooted at `baseDir`. `osBackup` false keeps the directory out of the platform's
   /// backup (iCloud, Time Machine), applied on the first write; a no-op where there is no such
   /// thing. `os` replaces the per-OS behaviour, so a test can inject a fault.
@@ -62,10 +63,17 @@ class FileDataStore with DisposeGuard implements DataStore {
   Future<void> _ensureBackupAttribute() async {
     if (_osBackupApplied) return;
     _osBackupApplied = true;
-    if (_osBackup) return;
+    if (excludedFromBackup) await excludeAlongside(_baseDir);
+  }
+
+  @override
+  bool get excludedFromBackup => !_osBackup;
+
+  @override
+  Future<void> excludeAlongside(String directory) async {
     try {
-      await _os.createFolder(_baseDir);
-      await _os.excludeFromBackup(_baseDir);
+      await _os.createFolder(directory);
+      await _os.excludeFromBackup(directory);
     } catch (_) {
       // Best-effort: a write is never failed because the flag could not be set.
     }

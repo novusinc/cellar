@@ -32,8 +32,8 @@ class PartitionConfig {
   /// - iOS: real effect — `kCFURLIsExcludedFromBackupKey` is set on the
   ///   partition root via CFURL (in-sandbox; no
   ///   process spawning involved).
-  /// - macOS: real effect — `tmutil addexclusion` on the partition root
-  ///   (the supported Time Machine exclusion).
+  /// - macOS: real effect — the same property, which is Time Machine's
+  ///   sticky exclusion, on the partition root.
   /// - Android: no-op. Android backup is per-app via `android:allowBackup`
   ///   in the manifest; cellar can't opt one folder out from another.
   /// - Linux, Windows: no-op (no equivalent concept).

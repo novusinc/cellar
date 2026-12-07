@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:cellar/src/backends/file_system/file_system_backend_native.dart';
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
+import 'package:cellar/src/backends/file_system/os/apple_backup_exclusion.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:test/test.dart';
@@ -68,22 +69,26 @@ void main() {
     );
 
     test(
-      'iOS exclusion round-trips through the CFURL resource layer',
+      'iOS and macOS exclusion round-trips through the CFURL resource layer',
       () async {
-        final dir = await makeTempDir('os_seam_ios_');
-        addTearDown(() => dir.delete(recursive: true));
-        final os = IosFileSystemOs();
+        for (final AppleBackupExclusion os in [
+          IosFileSystemOs(),
+          MacosFileSystemOs(),
+        ]) {
+          final dir = await makeTempDir('os_seam_apple_');
+          addTearDown(() => dir.delete(recursive: true));
 
-        // Before: the system reports not-excluded.
-        expect(await os.isExcludedFromBackup(dir.path), isFalse);
+          // Before: the system reports not-excluded.
+          expect(await os.isExcludedFromBackup(dir.path), isFalse);
 
-        // Set through CFURLSetResourcePropertyForKey (the modern
-        // NSURLIsExcludedFromBackupKey face — the deprecated raw
-        // com.apple.MobileBackup xattr must never come back)...
-        expect(await os.excludeFromBackup(dir.path), isTrue);
+          // Set through CFURLSetResourcePropertyForKey (the modern
+          // NSURLIsExcludedFromBackupKey face — the deprecated raw
+          // com.apple.MobileBackup xattr must never come back)...
+          expect(await os.excludeFromBackup(dir.path), isTrue);
 
-        // ...and the system's own resource layer reports it back.
-        expect(await os.isExcludedFromBackup(dir.path), isTrue);
+          // ...and the system's own resource layer reports it back.
+          expect(await os.isExcludedFromBackup(dir.path), isTrue);
+        }
       },
       skip: !Platform.isMacOS
           ? 'CoreFoundation round-trip needs an Apple host'

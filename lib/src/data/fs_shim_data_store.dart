@@ -5,6 +5,7 @@ import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/data/backup_excludable.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
 import 'package:cellar/src/data/fs_shim_host.dart';
@@ -28,7 +29,7 @@ import 'package:fs_shim/fs.dart' as fs;
 ///
 /// A file path ([stageFile], [importFile], [returnStaged]) is a device's, and in a browser
 /// one of the origin-private file system: what was written there is moved in, not copied.
-class FsShimDataStore with DisposeGuard implements DataStore {
+class FsShimDataStore with DisposeGuard implements DataStore, BackupExcludable {
   /// A store of the files under [root] in this platform's file system: a directory on a
   /// device, a `/`-separated path in the origin-private file system in a browser.
   /// [osBackup] false keeps the directory out of the platform's backup, where there is one,
@@ -115,10 +116,17 @@ class FsShimDataStore with DisposeGuard implements DataStore {
   Future<void> _ensureBackupAttribute() async {
     if (_backupApplied) return;
     _backupApplied = true;
-    if (_osBackup) return;
+    if (excludedFromBackup) await excludeAlongside(_root);
+  }
+
+  @override
+  bool get excludedFromBackup => !_osBackup;
+
+  @override
+  Future<void> excludeAlongside(String directory) async {
     try {
-      await _platform.createFolder(_root);
-      await _platform.excludeFromBackup(_root);
+      await _platform.createFolder(directory);
+      await _platform.excludeFromBackup(directory);
     } on Exception {
       // Best-effort: a write is never failed because the flag could not be set.
     }
