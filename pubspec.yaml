@@ -43,8 +43,9 @@ dependencies:
 
 dev_dependencies:
   # Test runner — VM suites and the Chrome web runner both execute
-  # under `dart test`
-  test: ^1.31.0
+  # under `dart test`. 1.33.0 drives Safari through safaridriver; before it,
+  # `-p safari` opens a file dialog that blocks the run until someone answers
+  test: ^1.33.0
 
   # Lint rules
   lints: ^6.0.0
