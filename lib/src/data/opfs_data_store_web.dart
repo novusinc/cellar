@@ -10,6 +10,7 @@ import 'package:cellar/src/core/materialized_file.dart';
 import 'package:cellar/src/data/key_order.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
+import 'package:cellar/src/data/materialized_blob.dart';
 import 'package:cellar/src/data/staged_object.dart';
 import 'package:web/web.dart' as web;
 
@@ -742,19 +743,7 @@ class OpfsDataStore with DisposeGuard implements DataStore {
     bool exclusive = false,
   }) async {
     checkNotDisposed();
-    final file = await _file(key);
-    final url = web.URL.createObjectURL(file);
-    var released = false;
-    return MaterializedFile(
-      localPath: url,
-      key: key,
-      release: () async {
-        if (released) return;
-        released = true;
-        web.URL.revokeObjectURL(url);
-      },
-      blob: file,
-    );
+    return materializedBlob(await _file(key), key);
   }
 
   // ── Housekeeping ──

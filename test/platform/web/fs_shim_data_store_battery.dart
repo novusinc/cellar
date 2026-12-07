@@ -1,0 +1,137 @@
+/// `FsShimDataStore` in a real browser: the shared `DataStore` contract over the
+/// origin-private file system, and what only a browser has: a write that never finishes, a
+/// file handed out as a `Blob`. Invoked ONLY by the web runner.
+library;
+
+import 'dart:async';
+import 'dart:js_interop';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cellar/cellar_lowlevel.dart';
+import 'package:fs_shim/fs_opfs_web.dart' as fs;
+import 'package:test/test.dart';
+import 'package:web/web.dart' as web;
+
+import '../../batteries/data_store_battery.dart';
+
+/// A folder of the origin-private file system for one test, removed afterwards.
+class _Fixture implements DataStoreFixture {
+  final String root =
+      '/cellar_fs_shim_${Random().nextInt(0x7fffffff).toRadixString(16)}';
+
+  fs.Directory get _folder => fs.fileSystemOpfsWeb.directory(root);
+
+  @override
+  Future<void> setUp() async {}
+
+  @override
+  Future<void> tearDown() async {
+    if (await _folder.exists()) await _folder.delete(recursive: true);
+  }
+
+  @override
+  Future<DataStore> open() async => FsShimDataStore(root);
+
+  @override
+  Future<List<String>> leftovers() async => [
+    if (await _folder.exists())
+      await for (final entity in _folder.list(recursive: true))
+        if (entity.path.contains(FsShimDataStore.writeTempSuffix)) entity.path,
+  ];
+}
+
+Uint8List _bytes(int length, int seed) =>
+    Uint8List.fromList(List.generate(length, (i) => (i + seed) & 0xff));
+
+void runFsShimDataStoreBattery() {
+  runDataStoreBattery('FsShimDataStore', _Fixture.new);
+
+  group('FsShimDataStore in a browser', () {
+    late _Fixture fixture;
+    late DataStore store;
+
+    setUp(() async {
+      fixture = _Fixture();
+      await fixture.setUp();
+      store = await fixture.open();
+    });
+
+    tearDown(() async {
+      await store.dispose();
+      await fixture.tearDown();
+    });
+
+    test('this browser can host it', () {
+      expect(FsShimDataStore.isSupported, isTrue);
+    });
+
+    test('there is no file to import or hand back in a browser', () async {
+      await expectLater(
+        store.importFile('k', '/some/path'),
+        throwsUnsupportedError,
+      );
+      await expectLater(store.stageFile('/some/path'), throwsUnsupportedError);
+    });
+
+    test(
+      'a write that has not finished is not an object, and the previous one stands',
+      () async {
+        await store.write('k', _bytes(100, 1));
+        final finish = Completer<void>();
+        Stream<List<int>> source() async* {
+          // More than the file system keeps in memory, so it is on its way to disk.
+          yield _bytes(8 << 20, 9);
+          await finish.future;
+        }
+
+        final write = store.writeStream('k', source());
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+
+        expect(await store.read('k'), _bytes(100, 1));
+        expect((await store.list('')).map((e) => e.key), ['k']);
+
+        finish.complete();
+        await write;
+        expect((await store.stat('k'))!.size, 8 << 20);
+        expect(await fixture.leftovers(), isEmpty);
+      },
+    );
+
+    test('sweepLeftovers removes a temp that no write owns', () async {
+      await store.write('k', _bytes(10, 1));
+      await fs.fileSystemOpfsWeb
+          .file('${fixture.root}/k${FsShimDataStore.writeTempSuffix}dead')
+          .writeAsBytes(Uint8List.fromList([1]));
+      expect((await store.list('')).map((e) => e.key), ['k']);
+
+      await store.sweepLeftovers();
+      expect(await fixture.leftovers(), hasLength(1), reason: 'still young');
+
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await store.sweepLeftovers(olderThan: Duration.zero);
+      expect(await fixture.leftovers(), isEmpty);
+      expect(await store.read('k'), _bytes(10, 1));
+    });
+
+    test('materialize hands out the Blob and an object URL of it', () async {
+      await store.write('k', _bytes(300, 4));
+
+      final handle = await store.materialize('k');
+      addTearDown(handle.release);
+
+      final blob = handle.blob! as web.Blob;
+      expect(
+        (await blob.arrayBuffer().toDart).toDart.asUint8List(),
+        _bytes(300, 4),
+      );
+      final fetched = await web.window.fetch(handle.localPath.toJS).toDart;
+      expect(
+        (await fetched.arrayBuffer().toDart).toDart.asUint8List(),
+        _bytes(300, 4),
+      );
+      await handle.release();
+      await handle.release(); // Releasing twice is harmless.
+    });
+  });
+}

@@ -75,6 +75,8 @@ export 'src/metadata/usage_source.dart'
 export 'src/data/data_entry.dart' show DataEntry;
 export 'src/data/data_store.dart' show DataStore;
 export 'src/data/file_data_store.dart' show FileDataStore;
+export 'src/data/fs_shim_data_store.dart' show FsShimDataStore;
+export 'src/data/fs_shim_platform.dart' show FsShimPlatform;
 export 'src/data/opfs_data_store.dart' show OpfsDataStore;
 export 'src/data/staged_object.dart' show StagedObject;
 

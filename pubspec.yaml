@@ -27,6 +27,14 @@ dependencies:
   # pure Dart)
   ffi: ^2.1.0
 
+  # The portable file system under FsShimDataStore: our fork, whose browser side
+  # writes through a worker (never `createWritable`) and hands out a file's Blob
+  fs_shim:
+    git:
+      url: https://github.com/novusinc/fs_shim
+      ref: e31e25170c370a0fdbb515afe48ea63067c8ae65
+      path: fs
+
   # Annotations (@immutable, @visibleForTesting)
   meta: ^1.16.0
 

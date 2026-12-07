@@ -30,6 +30,7 @@ import '../platform/web/indexed_db_blob_battery.dart';
 import '../platform/web/indexed_db_list_battery.dart';
 import '../platform/web/indexed_db_patch_battery.dart';
 import '../platform/web/indexed_db_quota_battery.dart';
+import '../platform/web/fs_shim_data_store_battery.dart';
 import '../platform/web/opfs_data_store_battery.dart';
 
 import 'package:cellar/cellar_lowlevel.dart';
@@ -126,4 +127,5 @@ void main() {
   runIndexedDbPatchBattery();
   runIndexedDbQuotaBattery();
   runOpfsDataStoreBattery();
+  runFsShimDataStoreBattery();
 }
