@@ -9,6 +9,7 @@ import 'package:cellar/src/backends/file_system/file_system_backend_native.dart'
 import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/apple_backup_exclusion.dart';
+import 'package:cellar/src/data/backup_setting_native.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:test/test.dart';
@@ -88,11 +89,33 @@ void main() {
 
           // ...and the system's own resource layer reports it back.
           expect(await os.isExcludedFromBackup(dir.path), isTrue);
+
+          // And it can be undone, once and again.
+          expect(await os.includeInBackup(dir.path), isTrue);
+          expect(await os.isExcludedFromBackup(dir.path), isFalse);
+          expect(await os.includeInBackup(dir.path), isTrue);
         }
       },
       skip: !Platform.isMacOS
           ? 'CoreFoundation round-trip needs an Apple host'
           : false,
+    );
+
+    test(
+      'setExcludedFromBackup makes the folder, excludes it and lets it back',
+      () async {
+        final dir = await makeTempDir('os_seam_set_');
+        addTearDown(() => dir.delete(recursive: true));
+        final folder = '${dir.path}/records';
+        final os = MacosFileSystemOs();
+
+        await setExcludedFromBackup(folder, excluded: true);
+        expect(await os.isExcludedFromBackup(folder), isTrue);
+
+        await setExcludedFromBackup(folder, excluded: false);
+        expect(await os.isExcludedFromBackup(folder), isFalse);
+      },
+      skip: !Platform.isMacOS ? 'needs an Apple host' : false,
     );
 
     test(

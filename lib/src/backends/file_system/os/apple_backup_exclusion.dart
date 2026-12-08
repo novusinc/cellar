@@ -108,6 +108,10 @@ final Pointer<Void> _kCFBooleanTrue = _process
     .lookup<Pointer<Void>>('kCFBooleanTrue')
     .value;
 
+final Pointer<Void> _kCFBooleanFalse = _process
+    .lookup<Pointer<Void>>('kCFBooleanFalse')
+    .value;
+
 /// The backup-exclusion override of the Apple platforms.
 mixin AppleBackupExclusion on DefaultFileSystemOs {
   /// Run [body] with a CFURL for [directoryPath], releasing it after.
@@ -130,15 +134,17 @@ mixin AppleBackupExclusion on DefaultFileSystemOs {
 
   @override
   Future<bool> excludeFromBackup(String directoryPath) async =>
+      _setExcluded(directoryPath, _kCFBooleanTrue);
+
+  @override
+  Future<bool> includeInBackup(String directoryPath) async =>
+      _setExcluded(directoryPath, _kCFBooleanFalse);
+
+  bool _setExcluded(String directoryPath, Pointer<Void> value) =>
       _withUrl(
         directoryPath,
         (url) =>
-            _cfUrlSetProperty(
-              url,
-              _kIsExcludedFromBackupKey,
-              _kCFBooleanTrue,
-              nullptr,
-            ) !=
+            _cfUrlSetProperty(url, _kIsExcludedFromBackupKey, value, nullptr) !=
             0,
       ) ??
       false;

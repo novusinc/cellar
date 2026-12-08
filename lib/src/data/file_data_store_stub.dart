@@ -38,9 +38,6 @@ class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
   bool get excludedFromBackup => _unsupported();
 
   @override
-  Future<void> excludeAlongside(String directory) async => _unsupported();
-
-  @override
   Future<void> write(String key, Uint8List bytes) async => _unsupported();
 
   @override

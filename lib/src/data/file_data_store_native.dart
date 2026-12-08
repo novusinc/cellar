@@ -48,6 +48,9 @@ class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
   @override
   String get disposeLabel => 'FileDataStore';
 
+  @override
+  bool get excludedFromBackup => !_osBackup;
+
   final String _baseDir;
   final bool _osBackup;
   final FileSystemOs _os;
@@ -63,17 +66,10 @@ class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
   Future<void> _ensureBackupAttribute() async {
     if (_osBackupApplied) return;
     _osBackupApplied = true;
-    if (excludedFromBackup) await excludeAlongside(_baseDir);
-  }
-
-  @override
-  bool get excludedFromBackup => !_osBackup;
-
-  @override
-  Future<void> excludeAlongside(String directory) async {
+    if (_osBackup) return;
     try {
-      await _os.createFolder(directory);
-      await _os.excludeFromBackup(directory);
+      await _os.createFolder(_baseDir);
+      await _os.excludeFromBackup(_baseDir);
     } catch (_) {
       // Best-effort: a write is never failed because the flag could not be set.
     }

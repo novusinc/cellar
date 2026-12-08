@@ -73,6 +73,7 @@ export 'src/metadata/usage_source.dart'
 
 // Bytes-only storage, the data half of a store whose metadata lives in a database.
 export 'src/data/backup_excludable.dart' show BackupExcludable;
+export 'src/data/backup_setting.dart' show setExcludedFromBackup;
 export 'src/data/data_entry.dart' show DataEntry;
 export 'src/data/data_store.dart' show DataStore;
 export 'src/data/file_data_store.dart' show FileDataStore;

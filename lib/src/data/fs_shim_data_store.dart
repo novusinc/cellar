@@ -87,6 +87,9 @@ class FsShimDataStore with DisposeGuard implements DataStore, BackupExcludable {
   @override
   String get disposeLabel => 'FsShimDataStore';
 
+  @override
+  bool get excludedFromBackup => !_osBackup;
+
   // ── Paths ──
 
   fs.File _file(String key) {
@@ -116,17 +119,10 @@ class FsShimDataStore with DisposeGuard implements DataStore, BackupExcludable {
   Future<void> _ensureBackupAttribute() async {
     if (_backupApplied) return;
     _backupApplied = true;
-    if (excludedFromBackup) await excludeAlongside(_root);
-  }
-
-  @override
-  bool get excludedFromBackup => !_osBackup;
-
-  @override
-  Future<void> excludeAlongside(String directory) async {
+    if (_osBackup) return;
     try {
-      await _platform.createFolder(directory);
-      await _platform.excludeFromBackup(directory);
+      await _platform.createFolder(_root);
+      await _platform.excludeFromBackup(_root);
     } on Exception {
       // Best-effort: a write is never failed because the flag could not be set.
     }
