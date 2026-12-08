@@ -63,6 +63,13 @@ class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
     return File('$_baseDir/$key');
   }
 
+  /// As the store opens: a folder that is there takes the current setting at once.
+  /// One that is not made yet holds nothing, and gets it with the first write, so
+  /// that opening makes no folder.
+  Future<void> _applyBackupToExisting() async {
+    if (await Directory(_baseDir).exists()) await _ensureBackupAttribute();
+  }
+
   Future<void> _ensureBackupAttribute() async {
     if (_osBackupApplied) return;
     _osBackupApplied = true;
@@ -491,7 +498,7 @@ class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
   @override
   Future<List<StagedObject>> listStaged() async {
     checkNotDisposed();
-    await _ensureBackupAttribute();
+    await _applyBackupToExisting();
     final dir = _stagedDir;
     if (!await dir.exists()) return [];
     final staged = <StagedObject>[];
@@ -652,7 +659,7 @@ class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
     Duration olderThan = const Duration(minutes: 1),
   }) async {
     checkNotDisposed();
-    await _ensureBackupAttribute();
+    await _applyBackupToExisting();
     final root = Directory(_baseDir);
     if (!await root.exists()) return;
     await _os.sweepTombstones(_baseDir);

@@ -52,16 +52,33 @@ void runNativeDataStoreBattery(String label, NativeDataStoreFactory create) {
 
     runDataStoreBattery(label, () => _NativeFixture(create));
 
-    test('an excluded one marks its root as it opens', () async {
+    test('an excluded one marks the root it has as it opens', () async {
       final os = _RecordingOs();
+      await Directory('${tempDir.path}/out').create();
 
       await create('${tempDir.path}/out', os: os, osBackup: false).listStaged();
 
       expect(os.excluded, ['${tempDir.path}/out']);
     });
 
+    test('opening one with no root yet makes no folder', () async {
+      final os = _RecordingOs();
+      final root = '${tempDir.path}/new';
+      final store = create(root, os: os, osBackup: false);
+
+      await store.listStaged();
+      await store.sweepLeftovers();
+
+      expect(Directory(root).existsSync(), isFalse);
+      expect(os.excluded, isEmpty);
+      // The first write marks it.
+      await store.write('a', Uint8List.fromList([1]));
+      expect(os.excluded, [root]);
+    });
+
     test('a backed-up one takes our exclusion off as it opens', () async {
       final os = _RecordingOs();
+      await Directory('${tempDir.path}/in').create();
 
       await create('${tempDir.path}/in', os: os).listStaged();
 

@@ -156,6 +156,7 @@ void main() {
             final dir = await makeTempDir('os_seam_restore_');
             addTearDown(() => dir.delete(recursive: true));
             final root = '${dir.path}/partition';
+            await Directory(root).create();
 
             await open(root, false);
             expect(await os.isExcludedFromBackup(root), isTrue);

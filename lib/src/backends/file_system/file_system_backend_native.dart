@@ -127,11 +127,11 @@ class FileSystemBackend
   /// Walks the partition once, as [sweepTombstones] does on Windows.
   Future<void> recoverInterruptedWrites() async {
     checkNotDisposed();
-    // This runs as the store opens, so a changed backup setting holds from then
-    // on, not from the next write.
-    await _ensureBackupAttribute();
     final root = Directory(_baseDir);
     if (!await root.exists()) return;
+    // This runs as the store opens, so a changed backup setting holds from then
+    // on, not from the next write. A folder not made yet holds nothing.
+    await _ensureBackupAttribute();
     const marker = '$_sidecarSuffix$writeTempSuffix';
     await for (final entity in root.list(recursive: true, followLinks: false)) {
       if (entity is! File) continue;
