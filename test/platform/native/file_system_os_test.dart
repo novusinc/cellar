@@ -110,6 +110,21 @@ void main() {
     );
 
     test(
+      'setExcludedFromBackup makes a folder to exclude it, none to let it back',
+      () async {
+        final dir = await makeTempDir('os_seam_make_');
+        addTearDown(() => dir.delete(recursive: true));
+        final folder = '${dir.path}/records';
+
+        await setExcludedFromBackup(folder, excluded: false);
+        expect(Directory(folder).existsSync(), isFalse);
+
+        await setExcludedFromBackup(folder, excluded: true);
+        expect(Directory(folder).existsSync(), isTrue);
+      },
+    );
+
+    test(
       'setExcludedFromBackup makes the folder, excludes it and lets it back',
       () async {
         final dir = await makeTempDir('os_seam_set_');
