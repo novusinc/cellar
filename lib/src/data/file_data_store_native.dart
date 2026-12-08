@@ -66,8 +66,8 @@ class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
   Future<void> _ensureBackupAttribute() async {
     if (_osBackupApplied) return;
     _osBackupApplied = true;
-    if (_osBackup) return;
     try {
+      if (_osBackup) return await _os.removeOwnExclusion(_baseDir);
       await _os.createFolder(_baseDir);
       await _os.excludeFromBackup(_baseDir);
     } catch (_) {
@@ -491,6 +491,7 @@ class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
   @override
   Future<List<StagedObject>> listStaged() async {
     checkNotDisposed();
+    await _ensureBackupAttribute();
     final dir = _stagedDir;
     if (!await dir.exists()) return [];
     final staged = <StagedObject>[];
@@ -651,6 +652,7 @@ class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
     Duration olderThan = const Duration(minutes: 1),
   }) async {
     checkNotDisposed();
+    await _ensureBackupAttribute();
     final root = Directory(_baseDir);
     if (!await root.exists()) return;
     await _os.sweepTombstones(_baseDir);

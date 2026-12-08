@@ -88,11 +88,12 @@ class FileSystemBackend
     if (_osBackupApplied) return;
     _osBackupApplied = true;
 
-    // Backup is allowed (default) — nothing to do. OSes without the
-    // concept answer false from the seam's default implementation.
-    if (_osBackup) return;
-
+    // OSes without the concept do nothing in the seam's default
+    // implementation.
     try {
+      // Backup is allowed (default): only an exclusion set while it was not is
+      // taken off.
+      if (_osBackup) return await _os.removeOwnExclusion(_baseDir);
       await _os.createFolder(_baseDir);
       await _os.excludeFromBackup(_baseDir);
     } catch (_) {
@@ -126,6 +127,9 @@ class FileSystemBackend
   /// Walks the partition once, as [sweepTombstones] does on Windows.
   Future<void> recoverInterruptedWrites() async {
     checkNotDisposed();
+    // This runs as the store opens, so a changed backup setting holds from then
+    // on, not from the next write.
+    await _ensureBackupAttribute();
     final root = Directory(_baseDir);
     if (!await root.exists()) return;
     const marker = '$_sidecarSuffix$writeTempSuffix';

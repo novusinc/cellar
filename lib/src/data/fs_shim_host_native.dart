@@ -73,6 +73,10 @@ class FsShimNativePlatform implements FsShimPlatform {
   Future<void> excludeFromBackup(String path) => _os.excludeFromBackup(path);
 
   @override
+  Future<void> removeOwnBackupExclusion(String path) =>
+      _os.removeOwnExclusion(path);
+
+  @override
   Future<MaterializedFile> materialize(
     String path,
     String key, {

@@ -59,6 +59,11 @@ abstract interface class FileSystemOs {
   /// exclusion was removed or there was none; false when this OS has no such
   /// concept.
   Future<bool> includeInBackup(String directoryPath);
+
+  /// [includeInBackup], only for an exclusion this package set on
+  /// [directoryPath]: what a folder that is to be backed up asks, so that
+  /// turning backups on takes effect and an exclusion somebody else set stays.
+  Future<void> removeOwnExclusion(String directoryPath);
 }
 
 /// The common behavior — POSIX semantics, no backup concept. Linux and
@@ -111,4 +116,7 @@ class DefaultFileSystemOs implements FileSystemOs {
 
   @override
   Future<bool> includeInBackup(String directoryPath) async => false;
+
+  @override
+  Future<void> removeOwnExclusion(String directoryPath) async {}
 }

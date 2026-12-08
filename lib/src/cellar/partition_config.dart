@@ -24,6 +24,9 @@ class PartitionConfig {
   /// Default `true` — the safe default; user data ends up in iCloud
   /// backup on iOS and Time Machine on macOS as expected.
   ///
+  /// Turning it back to `true` takes off the exclusion cellar set, from the next
+  /// open; one that was set some other way stays.
+  ///
   /// Set `false` for partitions that hold regenerable data (cache,
   /// scratch, downloaded models) so they don't waste the user's iCloud
   /// quota.

@@ -119,8 +119,8 @@ class FsShimDataStore with DisposeGuard implements DataStore, BackupExcludable {
   Future<void> _ensureBackupAttribute() async {
     if (_backupApplied) return;
     _backupApplied = true;
-    if (_osBackup) return;
     try {
+      if (_osBackup) return await _platform.removeOwnBackupExclusion(_root);
       await _platform.createFolder(_root);
       await _platform.excludeFromBackup(_root);
     } on Exception {
@@ -571,6 +571,7 @@ class FsShimDataStore with DisposeGuard implements DataStore, BackupExcludable {
   @override
   Future<List<StagedObject>> listStaged() async {
     checkNotDisposed();
+    await _ensureBackupAttribute();
     final folder = _fs.directory(_stagedPath);
     if (!await folder.exists()) return [];
     final staged = <StagedObject>[];
@@ -631,6 +632,7 @@ class FsShimDataStore with DisposeGuard implements DataStore, BackupExcludable {
     Duration olderThan = const Duration(minutes: 1),
   }) async {
     checkNotDisposed();
+    await _ensureBackupAttribute();
     final root = _fs.directory(_root);
     if (!await root.exists()) return;
     await _platform.sweepTombstones(_root);

@@ -52,6 +52,23 @@ void runNativeDataStoreBattery(String label, NativeDataStoreFactory create) {
 
     runDataStoreBattery(label, () => _NativeFixture(create));
 
+    test('an excluded one marks its root as it opens', () async {
+      final os = _RecordingOs();
+
+      await create('${tempDir.path}/out', os: os, osBackup: false).listStaged();
+
+      expect(os.excluded, ['${tempDir.path}/out']);
+    });
+
+    test('a backed-up one takes our exclusion off as it opens', () async {
+      final os = _RecordingOs();
+
+      await create('${tempDir.path}/in', os: os).listStaged();
+
+      expect(os.restored, ['${tempDir.path}/in']);
+      expect(os.excluded, isEmpty);
+    });
+
     test('says whether what it holds is kept out of backups', () {
       bool excluded(DataStore store) =>
           (store as BackupExcludable).excludedFromBackup;
@@ -497,6 +514,19 @@ class _FaultyOs extends DefaultFileSystemOs {
 /// The default seam, recording the folders it flushes.
 class _RecordingOs extends DefaultFileSystemOs {
   final List<String> synced = [];
+  final List<String> excluded = [];
+  final List<String> restored = [];
+
+  @override
+  Future<bool> excludeFromBackup(String directoryPath) async {
+    excluded.add(directoryPath);
+    return true;
+  }
+
+  @override
+  Future<void> removeOwnExclusion(String directoryPath) async {
+    restored.add(directoryPath);
+  }
 
   @override
   Future<void> syncFolder(String path) async {

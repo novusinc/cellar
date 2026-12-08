@@ -10,6 +10,8 @@ import 'package:cellar/src/backends/file_system/os/file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/ios_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/apple_backup_exclusion.dart';
 import 'package:cellar/src/data/backup_setting_native.dart';
+import 'package:cellar/src/data/file_data_store_native.dart';
+import 'package:cellar/src/data/fs_shim_data_store.dart';
 import 'package:cellar/src/backends/file_system/os/macos_file_system_os.dart';
 import 'package:cellar/src/backends/file_system/os/windows_file_system_os.dart';
 import 'package:test/test.dart';
@@ -20,6 +22,11 @@ import '../../harness/temp_dir.dart';
 // injection. (POSIX can't simulate Windows' sharing violations, so
 // these prove the happy paths and the wiring — the violation branch is
 // covered by the Windows CI leg.)
+/// macOS may apply an exclusion again a moment after it was set when it is undone
+/// at once, so a test that undoes one waits first, as separate launches do.
+Future<void> _settle() =>
+    Future<void>.delayed(const Duration(milliseconds: 100));
+
 void main() {
   group('FileSystemOs injection', () {
     test('Windows tombstone delete executes anywhere and leaves no '
@@ -91,6 +98,7 @@ void main() {
           expect(await os.isExcludedFromBackup(dir.path), isTrue);
 
           // And it can be undone, once and again.
+          await _settle();
           expect(await os.includeInBackup(dir.path), isTrue);
           expect(await os.isExcludedFromBackup(dir.path), isFalse);
           expect(await os.includeInBackup(dir.path), isTrue);
@@ -112,8 +120,77 @@ void main() {
         await setExcludedFromBackup(folder, excluded: true);
         expect(await os.isExcludedFromBackup(folder), isTrue);
 
+        await _settle();
         await setExcludedFromBackup(folder, excluded: false);
         expect(await os.isExcludedFromBackup(folder), isFalse);
+      },
+      skip: !Platform.isMacOS ? 'needs an Apple host' : false,
+    );
+
+    group(
+      'turning backups back on',
+      () {
+        final os = MacosFileSystemOs();
+
+        // The property list `com.apple.backupd`, in hex.
+        const tmutilValue =
+            '62706C69737430305F1011636F6D2E6170706C652E6261636B757064'
+            '08000000000000010100000000000000010000000000000000'
+            '000000000000001C';
+
+        // A store of each kind that keeps files, opened as a metadata database
+        // or the cellar opens it.
+        final stores = <String, Future<void> Function(String, bool)>{
+          'FileSystemBackend': (root, osBackup) => FileSystemBackend(
+            root,
+            osBackup: osBackup,
+          ).recoverInterruptedWrites(),
+          'FileDataStore': (root, osBackup) =>
+              FileDataStore(root, osBackup: osBackup).listStaged(),
+          'FsShimDataStore': (root, osBackup) =>
+              FsShimDataStore(root, osBackup: osBackup).listStaged(),
+        };
+
+        for (final MapEntry(key: name, value: open) in stores.entries) {
+          test('takes off the exclusion $name set', () async {
+            final dir = await makeTempDir('os_seam_restore_');
+            addTearDown(() => dir.delete(recursive: true));
+            final root = '${dir.path}/partition';
+
+            await open(root, false);
+            expect(await os.isExcludedFromBackup(root), isTrue);
+            // Again, as a second launch does, before the setting changes.
+            await open(root, false);
+
+            await _settle();
+            await open(root, true);
+            expect(await os.isExcludedFromBackup(root), isFalse);
+          });
+
+          test('leaves an exclusion $name did not set', () async {
+            final dir = await makeTempDir('os_seam_theirs_');
+            addTearDown(() => dir.delete(recursive: true));
+            final root = '${dir.path}/partition';
+            await Directory(root).create();
+            // Set as `tmutil addexclusion` writes it, with no note of ours.
+            await Process.run('xattr', [
+              '-wx',
+              'com.apple.metadata:com_apple_backup_excludeItem',
+              tmutilValue,
+              root,
+            ]);
+            expect(await os.isExcludedFromBackup(root), isTrue);
+
+            await open(root, true);
+            expect(await os.isExcludedFromBackup(root), isTrue);
+
+            // Also after a spell of being excluded by the store as well.
+            await open(root, false);
+            await _settle();
+            await open(root, true);
+            expect(await os.isExcludedFromBackup(root), isTrue);
+          });
+        }
       },
       skip: !Platform.isMacOS ? 'needs an Apple host' : false,
     );

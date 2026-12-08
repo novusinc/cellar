@@ -12,6 +12,11 @@
 /// reports the folder and what is in it as excluded. It takes about 0.1 ms and
 /// spawns nothing; `tmutil` was measured at 11 seconds a call, which the first
 /// write into an excluded folder waited for.
+///
+/// The exclusion itself does not say who set it, so a folder this package
+/// excludes also gets an extended attribute of the package's own
+/// ([AppleBackupExclusion.ownMark]). Only a folder that carries it is let back
+/// into backups when it is no longer to be excluded.
 library;
 
 import 'dart:ffi';
@@ -108,12 +113,83 @@ final Pointer<Void> _kCFBooleanTrue = _process
     .lookup<Pointer<Void>>('kCFBooleanTrue')
     .value;
 
-final Pointer<Void> _kCFBooleanFalse = _process
-    .lookup<Pointer<Void>>('kCFBooleanFalse')
-    .value;
+typedef _SetXattrC =
+    Int Function(
+      Pointer<Utf8> path,
+      Pointer<Utf8> name,
+      Pointer<Void> value,
+      Size size,
+      Uint32 position,
+      Int options,
+    );
+typedef _SetXattrDart =
+    int Function(
+      Pointer<Utf8> path,
+      Pointer<Utf8> name,
+      Pointer<Void> value,
+      int size,
+      int position,
+      int options,
+    );
+
+typedef _GetXattrC =
+    IntPtr Function(
+      Pointer<Utf8> path,
+      Pointer<Utf8> name,
+      Pointer<Void> value,
+      Size size,
+      Uint32 position,
+      Int options,
+    );
+typedef _GetXattrDart =
+    int Function(
+      Pointer<Utf8> path,
+      Pointer<Utf8> name,
+      Pointer<Void> value,
+      int size,
+      int position,
+      int options,
+    );
+
+typedef _RemoveXattrC =
+    Int Function(Pointer<Utf8> path, Pointer<Utf8> name, Int options);
+typedef _RemoveXattrDart =
+    int Function(Pointer<Utf8> path, Pointer<Utf8> name, int options);
+
+final _SetXattrDart _setXattr = _process
+    .lookupFunction<_SetXattrC, _SetXattrDart>('setxattr');
+
+final _GetXattrDart _getXattr = _process
+    .lookupFunction<_GetXattrC, _GetXattrDart>('getxattr');
+
+final _RemoveXattrDart _removeXattr = _process
+    .lookupFunction<_RemoveXattrC, _RemoveXattrDart>('removexattr');
 
 /// The backup-exclusion override of the Apple platforms.
 mixin AppleBackupExclusion on DefaultFileSystemOs {
+  /// The extended attribute on a folder whose exclusion this package set.
+  static const String ownMark = 'cellar.excluded_from_backup';
+
+  /// The attribute the exclusion property is stored in.
+  static const String _exclusion =
+      'com.apple.metadata:com_apple_backup_excludeItem';
+
+  /// Run [body] with the C strings of [path] and the attribute [name].
+  T _withAttribute<T>(
+    String path,
+    String name,
+    T Function(Pointer<Utf8> path, Pointer<Utf8> name) body,
+  ) {
+    final pathPtr = path.toNativeUtf8();
+    final namePtr = name.toNativeUtf8();
+    try {
+      return body(pathPtr, namePtr);
+    } finally {
+      calloc.free(pathPtr);
+      calloc.free(namePtr);
+    }
+  }
+
   /// Run [body] with a CFURL for [directoryPath], releasing it after.
   /// Returns null (callers degrade to the safe backed-up state) when
   /// the URL can't be created.
@@ -133,18 +209,59 @@ mixin AppleBackupExclusion on DefaultFileSystemOs {
   }
 
   @override
-  Future<bool> excludeFromBackup(String directoryPath) async =>
-      _setExcluded(directoryPath, _kCFBooleanTrue);
+  Future<bool> excludeFromBackup(String directoryPath) async {
+    // One that is excluded already is left as it is: without our mark it is
+    // somebody else's, and stays theirs.
+    if (await isExcludedFromBackup(directoryPath)) return true;
+    if (!_setExcluded(directoryPath)) return false;
+    _withAttribute(
+      directoryPath,
+      ownMark,
+      (path, name) => _setXattr(path, name, nullptr, 0, 0, 0),
+    );
+    return true;
+  }
+
+  /// By removing the attribute, not by setting the property to false: that call
+  /// now and then took effect a moment after it returned (about once in 400 on
+  /// macOS), so a folder excluded again in that moment ended up backed up.
+  ///
+  /// One limit remains: undone in the same instant as it was excluded, a folder
+  /// was about once in 8,000 excluded again by the system (never with 20 ms
+  /// between). What undoes it asks again the next time its store opens.
+  @override
+  Future<bool> includeInBackup(String directoryPath) async {
+    for (final attribute in const [_exclusion, ownMark]) {
+      _withAttribute(
+        directoryPath,
+        attribute,
+        (path, name) => _removeXattr(path, name, 0),
+      );
+    }
+    return !await isExcludedFromBackup(directoryPath);
+  }
 
   @override
-  Future<bool> includeInBackup(String directoryPath) async =>
-      _setExcluded(directoryPath, _kCFBooleanFalse);
+  Future<void> removeOwnExclusion(String directoryPath) async {
+    // Its size, 0, where the attribute is there; -1 where it is not.
+    final ours = _withAttribute(
+      directoryPath,
+      ownMark,
+      (path, name) => _getXattr(path, name, nullptr, 0, 0, 0) >= 0,
+    );
+    if (ours) await includeInBackup(directoryPath);
+  }
 
-  bool _setExcluded(String directoryPath, Pointer<Void> value) =>
+  bool _setExcluded(String directoryPath) =>
       _withUrl(
         directoryPath,
         (url) =>
-            _cfUrlSetProperty(url, _kIsExcludedFromBackupKey, value, nullptr) !=
+            _cfUrlSetProperty(
+              url,
+              _kIsExcludedFromBackupKey,
+              _kCFBooleanTrue,
+              nullptr,
+            ) !=
             0,
       ) ??
       false;
