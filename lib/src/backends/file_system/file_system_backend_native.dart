@@ -39,9 +39,8 @@ import 'package:cellar/src/core/write_options.dart';
 /// ## iCloud / Time Machine backup exclusion
 ///
 /// Passing `osBackup: false` excludes `_baseDir` from the platform
-/// backup: `kCFURLIsExcludedFromBackupKey` via CFURL on iOS (in-
-/// sandbox — process spawning is forbidden there), `tmutil addexclusion`
-/// on macOS (the supported Time Machine mechanism). On Android / Linux /
+/// backup: `kCFURLIsExcludedFromBackupKey` via CFURL on iOS and macOS
+/// (on a Mac it is Time Machine's sticky exclusion). On Android / Linux /
 /// Windows the flag is a no-op. Applied lazily on the first write —
 /// there's no async setup step in the constructor.
 class FileSystemBackend
@@ -89,11 +88,12 @@ class FileSystemBackend
     if (_osBackupApplied) return;
     _osBackupApplied = true;
 
-    // Backup is allowed (default) — nothing to do. OSes without the
-    // concept answer false from the seam's default implementation.
-    if (_osBackup) return;
-
+    // OSes without the concept do nothing in the seam's default
+    // implementation.
     try {
+      // Backup is allowed (default): only an exclusion set while it was not is
+      // taken off.
+      if (_osBackup) return await _os.removeOwnExclusion(_baseDir);
       await _os.createFolder(_baseDir);
       await _os.excludeFromBackup(_baseDir);
     } catch (_) {
@@ -129,6 +129,9 @@ class FileSystemBackend
     checkNotDisposed();
     final root = Directory(_baseDir);
     if (!await root.exists()) return;
+    // This runs as the store opens, so a changed backup setting holds from then
+    // on, not from the next write. A folder not made yet holds nothing.
+    await _ensureBackupAttribute();
     const marker = '$_sidecarSuffix$writeTempSuffix';
     await for (final entity in root.list(recursive: true, followLinks: false)) {
       if (entity is! File) continue;

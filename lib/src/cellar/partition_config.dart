@@ -24,6 +24,9 @@ class PartitionConfig {
   /// Default `true` — the safe default; user data ends up in iCloud
   /// backup on iOS and Time Machine on macOS as expected.
   ///
+  /// Turning it back to `true` takes off the exclusion cellar set, from the next
+  /// open; one that was set some other way stays.
+  ///
   /// Set `false` for partitions that hold regenerable data (cache,
   /// scratch, downloaded models) so they don't waste the user's iCloud
   /// quota.
@@ -32,8 +35,8 @@ class PartitionConfig {
   /// - iOS: real effect — `kCFURLIsExcludedFromBackupKey` is set on the
   ///   partition root via CFURL (in-sandbox; no
   ///   process spawning involved).
-  /// - macOS: real effect — `tmutil addexclusion` on the partition root
-  ///   (the supported Time Machine exclusion).
+  /// - macOS: real effect — the same property, which is Time Machine's
+  ///   sticky exclusion, on the partition root.
   /// - Android: no-op. Android backup is per-app via `android:allowBackup`
   ///   in the manifest; cellar can't opt one folder out from another.
   /// - Linux, Windows: no-op (no equivalent concept).

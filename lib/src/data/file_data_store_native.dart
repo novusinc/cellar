@@ -9,6 +9,7 @@ import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/data/backup_excludable.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
 import 'package:cellar/src/data/native_files.dart';
@@ -27,7 +28,7 @@ import 'package:cellar/src/data/staged_object.dart';
 /// Everything that differs between operating systems goes through the [FileSystemOs] seam,
 /// as in the file system backend (delete-while-open on Windows, backup exclusion on Apple
 /// platforms). `dart:io` only: the web gets the throwing stub through the conditional export.
-class FileDataStore with DisposeGuard implements DataStore {
+class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
   /// A store rooted at `baseDir`. `osBackup` false keeps the directory out of the platform's
   /// backup (iCloud, Time Machine), applied on the first write; a no-op where there is no such
   /// thing. `os` replaces the per-OS behaviour, so a test can inject a fault.
@@ -47,6 +48,9 @@ class FileDataStore with DisposeGuard implements DataStore {
   @override
   String get disposeLabel => 'FileDataStore';
 
+  @override
+  bool get excludedFromBackup => !_osBackup;
+
   final String _baseDir;
   final bool _osBackup;
   final FileSystemOs _os;
@@ -59,11 +63,18 @@ class FileDataStore with DisposeGuard implements DataStore {
     return File('$_baseDir/$key');
   }
 
+  /// As the store opens: a folder that is there takes the current setting at once.
+  /// One that is not made yet holds nothing, and gets it with the first write, so
+  /// that opening makes no folder.
+  Future<void> _applyBackupToExisting() async {
+    if (await Directory(_baseDir).exists()) await _ensureBackupAttribute();
+  }
+
   Future<void> _ensureBackupAttribute() async {
     if (_osBackupApplied) return;
     _osBackupApplied = true;
-    if (_osBackup) return;
     try {
+      if (_osBackup) return await _os.removeOwnExclusion(_baseDir);
       await _os.createFolder(_baseDir);
       await _os.excludeFromBackup(_baseDir);
     } catch (_) {
@@ -487,6 +498,7 @@ class FileDataStore with DisposeGuard implements DataStore {
   @override
   Future<List<StagedObject>> listStaged() async {
     checkNotDisposed();
+    await _applyBackupToExisting();
     final dir = _stagedDir;
     if (!await dir.exists()) return [];
     final staged = <StagedObject>[];
@@ -647,6 +659,7 @@ class FileDataStore with DisposeGuard implements DataStore {
     Duration olderThan = const Duration(minutes: 1),
   }) async {
     checkNotDisposed();
+    await _applyBackupToExisting();
     final root = Directory(_baseDir);
     if (!await root.exists()) return;
     await _os.sweepTombstones(_baseDir);

@@ -91,8 +91,9 @@ lib/
         file_system_backend_stub.dart     ← web stub (mirrors the surface)
         os/                               ← the FileSystemOs seam (see The platform seam)
           file_system_os.dart             ← interface + POSIX default + current()
-          ios_file_system_os.dart         ← backup exclusion via CFURL FFI
-          macos_file_system_os.dart       ← backup exclusion via tmutil
+          apple_backup_exclusion.dart     ← backup exclusion via CFURL FFI
+          ios_file_system_os.dart         ← uses it
+          macos_file_system_os.dart       ← uses it
           windows_file_system_os.dart     ← tombstoned deletes + rename-over
       indexed_db/
         indexed_db_backend.dart           ← switch · _web impl · _stub
@@ -174,7 +175,7 @@ branch.
 | Generation tags | IndexedDB chunked records | A replaced object's stale chunks can't mix into a new read; the manifest record is written last for crash safety. |
 | Tombstones | Windows deletes (`os/windows_…`) | Windows refuses `DeleteFile` on open handles, so `delete()` renames to `<key>.cellar_tombstone.<µs>` (rename works with handles open) and removes the tombstone when possible; `sweepTombstones` at the next `open()` retries leftovers. `list`/`head` skip tombstone paths, and the key grammar (no `.`-leading segments) makes collision with real keys impossible. From the caller's view, `delete()` always succeeds immediately on every OS, and live materialize handles keep working (POSIX semantics; Windows-equivalent via the rename). POSIX pays nothing — plain `File.delete()`. |
 | Sidecar metadata | `.meta.json` (filesystem) / record fields (IndexedDB) | `head`/`list` are body-free and cheap. The body is the source of truth; an unparseable sidecar is deleted and rebuilt silently on the next write (`head` meanwhile returns empty metadata). Where metadata IS the body (an IndexedDB record missing required fields) there is no truth to rebuild from → `CorruptedFileError`. That's the package-wide convention: recover silently when truth exists, throw typed when it doesn't. |
-| Backup exclusion | iOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI) · macOS (`tmutil addexclusion`) | `PartitionConfig(osBackup: false)` excludes the partition root; the attribute inherits to everything under it. Applied lazily on first write through the OS seam; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `PartitionConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent partition can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. |
+| Backup exclusion | iOS and macOS (`kCFURLIsExcludedFromBackupKey` via CFURL FFI) | `PartitionConfig(osBackup: false)` excludes the partition root; the attribute inherits to everything under it. Applied as a store opens and writes, through the OS seam; a folder cellar excluded carries an attribute of its own, so turning backups back on takes that exclusion off and no other; a failure degrades to the safe backed-up state and never fails the write. No-op on Android (per-app manifest territory), Linux, Windows, web. `osBackup` lives on `PartitionConfig`, not `Lifecycle` — backup and eviction are independent axes (a permanent partition can be backup-excluded; a cache can be backed up). Default `true`: user data lands in iCloud without the dev thinking about it. For what goes with a store's objects but lives elsewhere (a metadata database), a `DataStore` of files says whether it is excluded (`BackupExcludable`) and `setExcludedFromBackup` sets a folder, either way. |
 
 ### The IndexedDB record shape
 

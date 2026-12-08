@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/data/backup_excludable.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
 import 'package:cellar/src/data/staged_object.dart';
@@ -10,7 +11,7 @@ import 'package:cellar/src/data/staged_object.dart';
 /// class's cross-platform surface so code that compiles for both analyzes against one shape;
 /// the native constructor's `os:` seam (dart:io-typed) is the one gap, and tests of the native
 /// implementation import it directly.
-class FileDataStore with DisposeGuard implements DataStore {
+class FileDataStore with DisposeGuard implements DataStore, BackupExcludable {
   /// Throws [UnsupportedError]: native files need `dart:io`.
   FileDataStore(String baseDir, {bool osBackup = true}) {
     throw UnsupportedError(
@@ -32,6 +33,9 @@ class FileDataStore with DisposeGuard implements DataStore {
   String get disposeLabel => 'FileDataStore';
 
   Never _unsupported() => throw UnsupportedError('stub');
+
+  @override
+  bool get excludedFromBackup => _unsupported();
 
   @override
   Future<void> write(String key, Uint8List bytes) async => _unsupported();

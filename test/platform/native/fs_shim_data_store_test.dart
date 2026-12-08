@@ -6,9 +6,10 @@ import 'native_data_store_battery.dart';
 
 void main() => runNativeDataStoreBattery(
   'FsShimDataStore',
-  (root, {os}) => FsShimDataStore.over(
+  (root, {os, osBackup = true}) => FsShimDataStore.over(
     fileSystemIo,
     root,
     platform: FsShimNativePlatform(os: os),
+    osBackup: osBackup,
   ),
 );

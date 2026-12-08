@@ -45,6 +45,9 @@ abstract interface class FsShimPlatform {
   /// Keeps the folder out of the platform's backup, where there is one.
   Future<void> excludeFromBackup(String path);
 
+  /// Takes off an exclusion this package set on the folder, and no other.
+  Future<void> removeOwnBackupExclusion(String path);
+
   /// A handle for code that wants a file: a path, or an object URL and a `Blob`.
   Future<MaterializedFile> materialize(
     String path,

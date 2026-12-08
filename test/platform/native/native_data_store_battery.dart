@@ -17,9 +17,9 @@ import '../../batteries/data_store_battery.dart';
 import '../../harness/temp_dir.dart';
 
 /// Makes the store under test over the directory [root], with [os] in place of the
-/// platform's own behaviour.
+/// platform's own behaviour and [osBackup] as the store's.
 typedef NativeDataStoreFactory =
-    DataStore Function(String root, {FileSystemOs? os});
+    DataStore Function(String root, {FileSystemOs? os, bool osBackup});
 
 void runNativeDataStoreBattery(String label, NativeDataStoreFactory create) {
   group('$label over files', () {
@@ -51,6 +51,48 @@ void runNativeDataStoreBattery(String label, NativeDataStoreFactory create) {
     }
 
     runDataStoreBattery(label, () => _NativeFixture(create));
+
+    test('an excluded one marks the root it has as it opens', () async {
+      final os = _RecordingOs();
+      await Directory('${tempDir.path}/out').create();
+
+      await create('${tempDir.path}/out', os: os, osBackup: false).listStaged();
+
+      expect(os.excluded, ['${tempDir.path}/out']);
+    });
+
+    test('opening one with no root yet makes no folder', () async {
+      final os = _RecordingOs();
+      final root = '${tempDir.path}/new';
+      final store = create(root, os: os, osBackup: false);
+
+      await store.listStaged();
+      await store.sweepLeftovers();
+
+      expect(Directory(root).existsSync(), isFalse);
+      expect(os.excluded, isEmpty);
+      // The first write marks it.
+      await store.write('a', Uint8List.fromList([1]));
+      expect(os.excluded, [root]);
+    });
+
+    test('a backed-up one takes our exclusion off as it opens', () async {
+      final os = _RecordingOs();
+      await Directory('${tempDir.path}/in').create();
+
+      await create('${tempDir.path}/in', os: os).listStaged();
+
+      expect(os.restored, ['${tempDir.path}/in']);
+      expect(os.excluded, isEmpty);
+    });
+
+    test('says whether what it holds is kept out of backups', () {
+      bool excluded(DataStore store) =>
+          (store as BackupExcludable).excludedFromBackup;
+
+      expect(excluded(create('${tempDir.path}/in')), isFalse);
+      expect(excluded(create('${tempDir.path}/out', osBackup: false)), isTrue);
+    });
 
     group('an object is one file of bytes', () {
       test('there is no sidecar: the directory holds the one file', () async {
@@ -489,6 +531,19 @@ class _FaultyOs extends DefaultFileSystemOs {
 /// The default seam, recording the folders it flushes.
 class _RecordingOs extends DefaultFileSystemOs {
   final List<String> synced = [];
+  final List<String> excluded = [];
+  final List<String> restored = [];
+
+  @override
+  Future<bool> excludeFromBackup(String directoryPath) async {
+    excluded.add(directoryPath);
+    return true;
+  }
+
+  @override
+  Future<void> removeOwnExclusion(String directoryPath) async {
+    restored.add(directoryPath);
+  }
 
   @override
   Future<void> syncFolder(String path) async {

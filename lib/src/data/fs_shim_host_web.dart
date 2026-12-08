@@ -97,6 +97,9 @@ class FsShimWebPlatform implements FsShimPlatform {
   @override
   Future<void> excludeFromBackup(String path) async {}
 
+  @override
+  Future<void> removeOwnBackupExclusion(String path) async {}
+
   /// Only the origin-private file system has a file to point at; elsewhere the content
   /// is read whole into memory to make the `Blob`.
   Future<web.Blob> _blobOf(String path) async {

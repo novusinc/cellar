@@ -5,6 +5,7 @@ import 'package:cellar/src/core/dispose_guard.dart';
 import 'package:cellar/src/core/errors.dart';
 import 'package:cellar/src/core/key_validation.dart';
 import 'package:cellar/src/core/materialized_file.dart';
+import 'package:cellar/src/data/backup_excludable.dart';
 import 'package:cellar/src/data/data_entry.dart';
 import 'package:cellar/src/data/data_store.dart';
 import 'package:cellar/src/data/fs_shim_host.dart';
@@ -28,7 +29,7 @@ import 'package:fs_shim/fs.dart' as fs;
 ///
 /// A file path ([stageFile], [importFile], [returnStaged]) is a device's, and in a browser
 /// one of the origin-private file system: what was written there is moved in, not copied.
-class FsShimDataStore with DisposeGuard implements DataStore {
+class FsShimDataStore with DisposeGuard implements DataStore, BackupExcludable {
   /// A store of the files under [root] in this platform's file system: a directory on a
   /// device, a `/`-separated path in the origin-private file system in a browser.
   /// [osBackup] false keeps the directory out of the platform's backup, where there is one,
@@ -86,6 +87,9 @@ class FsShimDataStore with DisposeGuard implements DataStore {
   @override
   String get disposeLabel => 'FsShimDataStore';
 
+  @override
+  bool get excludedFromBackup => !_osBackup;
+
   // ── Paths ──
 
   fs.File _file(String key) {
@@ -112,11 +116,18 @@ class FsShimDataStore with DisposeGuard implements DataStore {
     for (var i = 0; i < 4; i++) _random.nextInt(0x100000000).toRadixString(16),
   ].join();
 
+  /// As the store opens: a folder that is there takes the current setting at once.
+  /// One that is not made yet holds nothing, and gets it with the first write, so
+  /// that opening makes no folder.
+  Future<void> _applyBackupToExisting() async {
+    if (await _fs.directory(_root).exists()) await _ensureBackupAttribute();
+  }
+
   Future<void> _ensureBackupAttribute() async {
     if (_backupApplied) return;
     _backupApplied = true;
-    if (_osBackup) return;
     try {
+      if (_osBackup) return await _platform.removeOwnBackupExclusion(_root);
       await _platform.createFolder(_root);
       await _platform.excludeFromBackup(_root);
     } on Exception {
@@ -567,6 +578,7 @@ class FsShimDataStore with DisposeGuard implements DataStore {
   @override
   Future<List<StagedObject>> listStaged() async {
     checkNotDisposed();
+    await _applyBackupToExisting();
     final folder = _fs.directory(_stagedPath);
     if (!await folder.exists()) return [];
     final staged = <StagedObject>[];
@@ -627,6 +639,7 @@ class FsShimDataStore with DisposeGuard implements DataStore {
     Duration olderThan = const Duration(minutes: 1),
   }) async {
     checkNotDisposed();
+    await _applyBackupToExisting();
     final root = _fs.directory(_root);
     if (!await root.exists()) return;
     await _platform.sweepTombstones(_root);
