@@ -32,7 +32,7 @@ dependencies:
   fs_shim:
     git:
       url: https://github.com/novusinc/fs_shim
-      ref: 98c62e376526ff221851ef67764816b2d53a8633
+      ref: 1f4dd5c006cf5c1af3dbf4e4059675097881aded
       path: fs
 
   # Annotations (@immutable, @visibleForTesting)
